@@ -1,16 +1,25 @@
 import React, { useEffect, useMemo, useState } from 'react';
+import { BellPlus, ArrowLeftRight } from 'lucide-react';
 import { TIMEFRAMES } from '../../data/catalog';
 import { useTerminalStore } from '../../store/useTerminalStore';
 import { Candle, Instrument, TickerQuote } from '../../types/market';
+import { hexToRgba } from '../../utils/asianSession';
+import { formatWithPrecision, playTerminalBeep } from '../../utils/chartTransforms';
 import {
   computeATR,
+  computeAwesomeOscillator,
+  computeCCI,
   computeEMA,
+  computeHMA,
+  computeOBV,
   computeRSI,
   computeSMA,
+  computeSupertrend,
   computeVWAP,
+  computeWMA,
+  computeWilliamsR,
   formatCompactVolume,
   formatPrice,
-  precisionFor,
 } from '../../utils/indicators';
 import { LightweightChartCanvas } from './LightweightChartCanvas';
 
@@ -21,6 +30,10 @@ interface ChartWorkspaceProps {
   quote?: TickerQuote;
   fitSignal: number;
   zoomRequest: { seq: number; dir: 'in' | 'out' } | null;
+  isActivePane?: boolean;
+  onFocusPane?: () => void;
+  onQuickAlert?: (price: number) => void;
+  replayActive?: boolean;
 }
 
 function formatCountdown(timeframeSeconds: number): string {
@@ -44,6 +57,10 @@ export const ChartWorkspace: React.FC<ChartWorkspaceProps> = ({
   quote,
   fitSignal,
   zoomRequest,
+  isActivePane = true,
+  onFocusPane,
+  onQuickAlert,
+  replayActive = false,
 }) => {
   const {
     theme,
@@ -56,6 +73,13 @@ export const ChartWorkspace: React.FC<ChartWorkspaceProps> = ({
     indicators,
     indicatorColors,
     asianSessionSettings,
+    scripts,
+    alerts,
+    positions,
+    customEvents,
+    addPosition,
+    reversePosition,
+    closePosition,
     drawingTool,
     setDrawingTool,
     stayInDrawingMode,
@@ -65,6 +89,7 @@ export const ChartWorkspace: React.FC<ChartWorkspaceProps> = ({
     addDrawing,
     updateDrawing,
     removeDrawing,
+    reorderDrawing,
     undoLastDrawing,
   } = useTerminalStore();
 
@@ -94,137 +119,185 @@ export const ChartWorkspace: React.FC<ChartWorkspaceProps> = ({
   const isUp24 = displayPct >= 0;
 
   const drawings = drawingsBySymbol[instrument.id] ?? [];
-  const barPrec = activeBar
-    ? chartSettings.precisionMode === 'auto'
-      ? precisionFor(activeBar.close)
-      : Number(chartSettings.precisionMode)
-    : 2;
+  const symbolAlerts = useMemo(
+    () => alerts.filter((a) => a.symbolId === instrument.id),
+    [alerts, instrument.id]
+  );
+  const symbolPositions = useMemo(
+    () => positions.filter((p) => p.symbolId === instrument.id),
+    [positions, instrument.id]
+  );
+  const symbolEvents = useMemo(
+    () => customEvents.filter((e) => e.symbolId === instrument.id),
+    [customEvents, instrument.id]
+  );
+
   const barPrevClose = prevBar?.close ?? activeBar?.open ?? 0;
   const barDelta = activeBar ? activeBar.close - barPrevClose : 0;
   const barDeltaPct = barPrevClose ? (barDelta / barPrevClose) * 100 : 0;
   const barBull = barDelta >= 0;
 
+  const fmtVal = (p: number) => formatWithPrecision(p, chartSettings.precisionMode);
+
   // Compute live latest indicator readouts for Status Line
   const indicatorBadges = useMemo(() => {
     const items: { label: string; value?: string; color: string }[] = [];
     const showVal = chartSettings.statusShowIndicatorValues && candles.length > 0;
-    const lastOf = (arr: { value: number }[], p = barPrec) =>
-      arr.length > 0 ? arr[arr.length - 1].value.toFixed(p) : undefined;
+    const showInp = chartSettings.statusShowIndicatorInputs;
+    const lastOf = (arr: { value: number }[], fixed?: number) => {
+      if (arr.length === 0) return undefined;
+      const v = arr[arr.length - 1].value;
+      return fixed !== undefined ? v.toFixed(fixed) : formatWithPrecision(v, chartSettings.precisionMode);
+    };
 
-    if (indicators.sma20) {
-      items.push({
-        label: 'SMA 20',
-        value: showVal ? lastOf(computeSMA(candles, 20)) : undefined,
-        color: indicatorColors.sma20,
-      });
-    }
-    if (indicators.sma50) {
-      items.push({
-        label: 'SMA 50',
-        value: showVal ? lastOf(computeSMA(candles, 50)) : undefined,
-        color: indicatorColors.sma50,
-      });
-    }
-    if (indicators.sma200) {
-      items.push({
-        label: 'SMA 200',
-        value: showVal ? lastOf(computeSMA(candles, 200)) : undefined,
-        color: indicatorColors.sma200,
-      });
-    }
-    if (indicators.ema9) {
-      items.push({
-        label: 'EMA 9',
-        value: showVal ? lastOf(computeEMA(candles, 9)) : undefined,
-        color: indicatorColors.ema9,
-      });
-    }
-    if (indicators.ema20) {
-      items.push({
-        label: 'EMA 20',
-        value: showVal ? lastOf(computeEMA(candles, 20)) : undefined,
-        color: indicatorColors.ema20,
-      });
-    }
-    if (indicators.ema50) {
-      items.push({
-        label: 'EMA 50',
-        value: showVal ? lastOf(computeEMA(candles, 50)) : undefined,
-        color: indicatorColors.ema50,
-      });
-    }
-    if (indicators.bollinger) {
-      items.push({ label: 'BB (20, 2)', color: indicatorColors.bollinger });
-    }
-    if (indicators.vwap) {
-      items.push({
-        label: 'VWAP',
-        value: showVal ? lastOf(computeVWAP(candles)) : undefined,
-        color: indicatorColors.vwap,
-      });
-    }
-    if (indicators.rsi14) {
-      items.push({
-        label: 'RSI 14',
-        value: showVal ? lastOf(computeRSI(candles, 14), 1) : undefined,
-        color: indicatorColors.rsi14,
-      });
-    }
-    if (indicators.macd) {
-      items.push({ label: 'MACD', color: indicatorColors.macdLine });
-    }
-    if (indicators.stochastic) {
-      items.push({ label: 'Stoch (14, 3)', color: indicatorColors.stochK });
-    }
-    if (indicators.atr14) {
-      items.push({
-        label: 'ATR 14',
-        value: showVal ? lastOf(computeATR(candles, 14)) : undefined,
-        color: indicatorColors.atr14,
-      });
-    }
-    if (indicators.asianSession) {
-      items.push({
-        label: 'Asian Session Settings by - Gebeyaview',
-        color: asianSessionSettings.arhColor,
-      });
-    }
+    if (indicators.sma20)
+      items.push({ label: showInp ? 'SMA 20' : 'SMA', value: showVal ? lastOf(computeSMA(candles, 20)) : undefined, color: indicatorColors.sma20 });
+    if (indicators.sma50)
+      items.push({ label: showInp ? 'SMA 50' : 'SMA', value: showVal ? lastOf(computeSMA(candles, 50)) : undefined, color: indicatorColors.sma50 });
+    if (indicators.sma200)
+      items.push({ label: showInp ? 'SMA 200' : 'SMA', value: showVal ? lastOf(computeSMA(candles, 200)) : undefined, color: indicatorColors.sma200 });
+    if (indicators.ema9)
+      items.push({ label: showInp ? 'EMA 9' : 'EMA', value: showVal ? lastOf(computeEMA(candles, 9)) : undefined, color: indicatorColors.ema9 });
+    if (indicators.ema20)
+      items.push({ label: showInp ? 'EMA 20' : 'EMA', value: showVal ? lastOf(computeEMA(candles, 20)) : undefined, color: indicatorColors.ema20 });
+    if (indicators.ema50)
+      items.push({ label: showInp ? 'EMA 50' : 'EMA', value: showVal ? lastOf(computeEMA(candles, 50)) : undefined, color: indicatorColors.ema50 });
+    if (indicators.wma20)
+      items.push({ label: showInp ? 'WMA 20' : 'WMA', value: showVal ? lastOf(computeWMA(candles, 20)) : undefined, color: indicatorColors.wma20 });
+    if (indicators.hma20)
+      items.push({ label: showInp ? 'HMA 20' : 'HMA', value: showVal ? lastOf(computeHMA(candles, 20)) : undefined, color: indicatorColors.hma20 });
+    if (indicators.bollinger)
+      items.push({ label: showInp ? 'BB (20, 2)' : 'BB', color: indicatorColors.bollinger });
+    if (indicators.keltner)
+      items.push({ label: showInp ? 'KC (20, 1.5)' : 'KC', color: indicatorColors.keltner });
+    if (indicators.donchian)
+      items.push({ label: showInp ? 'DC (20)' : 'DC', color: indicatorColors.donchian });
+    if (indicators.vwap)
+      items.push({ label: 'VWAP', value: showVal ? lastOf(computeVWAP(candles)) : undefined, color: indicatorColors.vwap });
+    if (indicators.psar)
+      items.push({ label: 'SAR', color: indicatorColors.psar });
+    if (indicators.supertrend)
+      items.push({ label: showInp ? 'Supertrend (10, 3)' : 'Supertrend', value: showVal ? lastOf(computeSupertrend(candles)) : undefined, color: indicatorColors.supertrend });
+    if (indicators.pivots)
+      items.push({ label: 'Pivots', color: indicatorColors.pivots });
+    if (indicators.rsi14)
+      items.push({ label: showInp ? 'RSI 14' : 'RSI', value: showVal ? lastOf(computeRSI(candles, 14), 1) : undefined, color: indicatorColors.rsi14 });
+    if (indicators.macd)
+      items.push({ label: showInp ? 'MACD (12, 26, 9)' : 'MACD', color: indicatorColors.macdLine });
+    if (indicators.stochastic)
+      items.push({ label: showInp ? 'Stoch (14, 3)' : 'Stoch', color: indicatorColors.stochK });
+    if (indicators.cci20)
+      items.push({ label: showInp ? 'CCI 20' : 'CCI', value: showVal ? lastOf(computeCCI(candles, 20), 1) : undefined, color: indicatorColors.cci20 });
+    if (indicators.williamsR)
+      items.push({ label: showInp ? '%R 14' : '%R', value: showVal ? lastOf(computeWilliamsR(candles, 14), 1) : undefined, color: indicatorColors.williamsR });
+    if (indicators.atr14)
+      items.push({ label: showInp ? 'ATR 14' : 'ATR', value: showVal ? lastOf(computeATR(candles, 14)) : undefined, color: indicatorColors.atr14 });
+    if (indicators.obv)
+      items.push({ label: 'OBV', value: showVal ? lastOf(computeOBV(candles), 0) : undefined, color: indicatorColors.obv });
+    if (indicators.ao)
+      items.push({ label: 'AO', value: showVal ? lastOf(computeAwesomeOscillator(candles), 2) : undefined, color: indicatorColors.ao });
+    if (indicators.asianSession)
+      items.push({ label: 'Asian Session Settings by - Gebeyaview', color: asianSessionSettings.arhColor });
     return items;
   }, [
     indicators,
     indicatorColors,
     asianSessionSettings.arhColor,
     chartSettings.statusShowIndicatorValues,
+    chartSettings.statusShowIndicatorInputs,
+    chartSettings.precisionMode,
     candles,
-    barPrec,
   ]);
 
+  const titleLabel =
+    chartSettings.symbolLabelFormat === 'name'
+      ? instrument.displayName
+      : chartSettings.symbolLabelFormat === 'both'
+      ? `${instrument.symbol} · ${instrument.displayName}`
+      : instrument.symbol;
+
+  const statusBgStyle = chartSettings.statusBgEnabled
+    ? {
+        backgroundColor: hexToRgba(
+          chartSettings.statusBgColor || '#0b0e14',
+          (chartSettings.statusBgOpacity ?? 65) / 100
+        ),
+      }
+    : undefined;
+
+  const handlePaperOrder = (side: 'long' | 'short') => {
+    const price = displayPrice;
+    if (!price) return;
+    const offset = price * 0.008;
+    addPosition({
+      id: `pos-${Date.now()}`,
+      symbolId: instrument.id,
+      side,
+      size: 1,
+      entryPrice: price,
+      tpPrice: side === 'long' ? price + offset : price - offset,
+      slPrice: side === 'long' ? price - offset * 0.5 : price + offset * 0.5,
+      openedAt: Date.now(),
+    });
+    if (chartSettings.executionSounds) playTerminalBeep('trade');
+  };
+
+  const scaleBtnsVisibility =
+    chartSettings.scaleButtonsMode === 'hidden'
+      ? 'hidden'
+      : chartSettings.scaleButtonsMode === 'hover'
+      ? 'opacity-0 group-hover/ws:opacity-100 transition-opacity'
+      : 'opacity-100';
+
+  const watermarkOpacity = Math.max(0.02, Math.min(0.4, (chartSettings.watermarkOpacity ?? 7) / 100));
+
   return (
-    <div className="flex-1 min-w-0 min-h-0 flex flex-col bg-[var(--bg-canvas)] relative">
+    <div
+      onMouseDown={onFocusPane}
+      className={`group/ws flex-1 min-w-0 min-h-0 flex flex-col bg-[var(--bg-canvas)] relative ${
+        !isActivePane ? 'opacity-95' : ''
+      }`}
+    >
       {/* Optional Chart Watermark */}
       {chartSettings.showWatermark && (
-        <div className="absolute inset-0 flex flex-col items-center justify-center pointer-events-none select-none z-[5] opacity-[0.065]">
-          <div className="text-[36px] sm:text-[54px] font-bold tracking-tight text-[var(--text-primary)] leading-none">
-            {instrument.symbol}
+        <div
+          className="absolute inset-0 flex flex-col items-center justify-center pointer-events-none select-none z-[5]"
+          style={{
+            opacity: watermarkOpacity,
+            color: chartSettings.watermarkColor || 'var(--text-primary)',
+          }}
+        >
+          <div className="text-[34px] sm:text-[52px] font-bold tracking-tight leading-none">
+            {chartSettings.watermarkText || instrument.symbol}
           </div>
-          <div className="text-[16px] sm:text-[22px] font-mono-num font-semibold text-[var(--text-primary)] mt-1">
+          <div className="text-[15px] sm:text-[20px] font-mono-num font-semibold mt-1">
             {timeframe.toUpperCase()} · {instrument.exchange}
           </div>
         </div>
       )}
 
-      {/* Status Line Overlay inside chart (controlled by Status Line settings) */}
-      <div className="absolute top-2 left-2.5 z-10 pointer-events-none max-w-[calc(100%-88px)]">
+      {/* Status Line Overlay */}
+      <div
+        style={statusBgStyle}
+        className={`absolute top-2 left-2.5 z-10 pointer-events-none max-w-[calc(100%-92px)] ${
+          chartSettings.statusBgEnabled ? 'px-2 py-1 rounded-[var(--radius-sm)] backdrop-blur-sm' : ''
+        }`}
+      >
         {(chartSettings.statusShowSymbol || chartSettings.statusShowChange) && (
           <div className="flex items-baseline gap-2 flex-wrap">
             {chartSettings.statusShowSymbol && (
               <>
                 <span className="text-[13px] font-bold text-[var(--text-primary)]">
-                  {instrument.symbol}
+                  {titleLabel}
                 </span>
                 <span className="text-[11px] font-mono-num text-[var(--text-muted)]">
                   {timeframe.toUpperCase()}
                 </span>
+                {replayActive && (
+                  <span className="text-[10px] font-semibold text-[#f59e0b]">
+                    REPLAY
+                  </span>
+                )}
               </>
             )}
             {chartSettings.statusShowChange && displayPrice > 0 && (
@@ -237,7 +310,7 @@ export const ChartWorkspace: React.FC<ChartWorkspaceProps> = ({
                 {displayPct.toFixed(2)}%)
               </span>
             )}
-            {chartSettings.showCountdown && countdown && (
+            {chartSettings.showCountdown && countdown && !replayActive && (
               <span className="text-[10px] font-mono-num text-[var(--text-muted)]">
                 · {countdown}
               </span>
@@ -252,25 +325,25 @@ export const ChartWorkspace: React.FC<ChartWorkspaceProps> = ({
                 <span className="text-[var(--text-muted)]">
                   O{' '}
                   <span className={barBull ? 'text-[var(--color-bull)]' : 'text-[var(--color-bear)]'}>
-                    {activeBar.open.toFixed(barPrec)}
+                    {fmtVal(activeBar.open)}
                   </span>
                 </span>
                 <span className="text-[var(--text-muted)]">
                   H{' '}
                   <span className={barBull ? 'text-[var(--color-bull)]' : 'text-[var(--color-bear)]'}>
-                    {activeBar.high.toFixed(barPrec)}
+                    {fmtVal(activeBar.high)}
                   </span>
                 </span>
                 <span className="text-[var(--text-muted)]">
                   L{' '}
                   <span className={barBull ? 'text-[var(--color-bull)]' : 'text-[var(--color-bear)]'}>
-                    {activeBar.low.toFixed(barPrec)}
+                    {fmtVal(activeBar.low)}
                   </span>
                 </span>
                 <span className="text-[var(--text-muted)]">
                   C{' '}
                   <span className={barBull ? 'text-[var(--color-bull)]' : 'text-[var(--color-bear)]'}>
-                    {activeBar.close.toFixed(barPrec)}
+                    {fmtVal(activeBar.close)}
                   </span>
                 </span>
               </>
@@ -282,7 +355,8 @@ export const ChartWorkspace: React.FC<ChartWorkspaceProps> = ({
                 }`}
               >
                 {barDelta >= 0 ? '+' : ''}
-                {barDeltaPct.toFixed(2)}%
+                {fmtVal(barDelta)} ({barDelta >= 0 ? '+' : ''}
+                {barDeltaPct.toFixed(2)}%)
               </span>
             )}
             {chartSettings.statusShowVolume && (
@@ -307,14 +381,92 @@ export const ChartWorkspace: React.FC<ChartWorkspaceProps> = ({
             ))}
           </div>
         )}
+
+        {/* Compact One-Click Paper Trading & Position Pill */}
+        {(chartSettings.oneClickTrading || symbolPositions.length > 0) && (
+          <div className="pointer-events-auto flex items-center gap-1.5 mt-1.5 flex-wrap">
+            {chartSettings.oneClickTrading && displayPrice > 0 && (
+              <>
+                <button
+                  type="button"
+                  onClick={() => handlePaperOrder('short')}
+                  className="px-2 py-0.5 rounded-[var(--radius-sm)] bg-[var(--color-bear)]/90 hover:bg-[var(--color-bear)] text-white text-[10px] font-semibold font-mono-num cursor-pointer"
+                >
+                  SELL {fmtVal(displayPrice)}
+                </button>
+                <button
+                  type="button"
+                  onClick={() => handlePaperOrder('long')}
+                  className="px-2 py-0.5 rounded-[var(--radius-sm)] bg-[var(--color-bull)]/90 hover:bg-[var(--color-bull)] text-white text-[10px] font-semibold font-mono-num cursor-pointer"
+                >
+                  BUY {fmtVal(displayPrice)}
+                </button>
+              </>
+            )}
+            {symbolPositions.slice(0, 2).map((pos) => {
+              const diff =
+                pos.side === 'long'
+                  ? displayPrice - pos.entryPrice
+                  : pos.entryPrice - displayPrice;
+              const pct = pos.entryPrice ? (diff / pos.entryPrice) * 100 : 0;
+              const label =
+                chartSettings.pnlDisplayMode === 'percent'
+                  ? `${pct >= 0 ? '+' : ''}${pct.toFixed(2)}%`
+                  : chartSettings.pnlDisplayMode === 'ticks'
+                  ? `${Math.round(diff * 100)} ticks`
+                  : `${diff >= 0 ? '+' : ''}${(diff * pos.size).toFixed(2)}`;
+              return (
+                <div
+                  key={pos.id}
+                  className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded-[var(--radius-sm)] bg-[var(--bg-surface)]/90 border border-[var(--border-subtle)] text-[10px] font-mono-num"
+                >
+                  <span className={pos.side === 'long' ? 'text-[var(--color-bull)]' : 'text-[var(--color-bear)]'}>
+                    {pos.side.toUpperCase()} {label}
+                  </span>
+                  {chartSettings.showReverseButton && (
+                    <button
+                      type="button"
+                      title="Reverse position"
+                      onClick={() => {
+                        reversePosition(pos.id, displayPrice);
+                        if (chartSettings.executionSounds) playTerminalBeep('trade');
+                      }}
+                      className="text-[var(--text-muted)] hover:text-[var(--text-primary)] cursor-pointer"
+                    >
+                      <ArrowLeftRight className="w-2.5 h-2.5" />
+                    </button>
+                  )}
+                  <button
+                    type="button"
+                    title="Close position"
+                    onClick={() => closePosition(pos.id)}
+                    className="text-[var(--text-muted)] hover:text-[var(--color-bear)] cursor-pointer px-0.5"
+                  >
+                    ×
+                  </button>
+                </div>
+              );
+            })}
+          </div>
+        )}
       </div>
 
-      {/* TradingView-style bottom-right quick scale controls */}
+      {/* Bottom-right quick scale & + alert controls */}
       <div
         className={`absolute bottom-1 ${
           chartSettings.scalePosition === 'right' ? 'right-16' : 'right-3'
-        } z-20 flex items-center gap-1 px-1.5 py-0.5 rounded-[var(--radius-sm)] bg-[var(--bg-surface)]/80 backdrop-blur border border-[var(--border-subtle)]/70`}
+        } z-20 flex items-center gap-1 px-1.5 py-0.5 rounded-[var(--radius-sm)] bg-[var(--bg-surface)]/80 backdrop-blur border border-[var(--border-subtle)]/70 ${scaleBtnsVisibility}`}
       >
+        {chartSettings.showPlusButton && onQuickAlert && displayPrice > 0 && (
+          <button
+            type="button"
+            title="Quick Add Alert at current price"
+            onClick={() => onQuickAlert(displayPrice)}
+            className="px-1 py-0.5 text-[10px] text-[var(--text-muted)] hover:text-[var(--color-accent)] cursor-pointer transition-colors flex items-center"
+          >
+            <BellPlus className="w-3 h-3" />
+          </button>
+        )}
         <button
           type="button"
           title="Percentage scale (%)"
@@ -370,6 +522,7 @@ export const ChartWorkspace: React.FC<ChartWorkspaceProps> = ({
       ) : (
         <LightweightChartCanvas
           symbolId={instrument.id}
+          timeframe={timeframe}
           candles={candles}
           timeframeSeconds={tfStep}
           theme={theme}
@@ -380,6 +533,10 @@ export const ChartWorkspace: React.FC<ChartWorkspaceProps> = ({
           indicators={indicators}
           indicatorColors={indicatorColors}
           asianSessionSettings={asianSessionSettings}
+          scripts={scripts}
+          alerts={symbolAlerts}
+          positions={symbolPositions}
+          customEvents={symbolEvents}
           drawingTool={drawingTool}
           stayInDrawingMode={stayInDrawingMode}
           drawings={drawings}
@@ -390,8 +547,10 @@ export const ChartWorkspace: React.FC<ChartWorkspaceProps> = ({
           onAddDrawing={(d) => addDrawing(instrument.id, d)}
           onUpdateDrawing={(d) => updateDrawing(instrument.id, d)}
           onRemoveDrawing={(id) => removeDrawing(instrument.id, id)}
+          onReorderDrawing={(id, act) => reorderDrawing(instrument.id, id, act)}
           onUndoDrawing={() => undoLastDrawing(instrument.id)}
           onSetDrawingTool={setDrawingTool}
+          onReversePosition={(id) => reversePosition(id, displayPrice)}
           onHoverCandle={(c, prev) => setHovered({ candle: c, prev })}
         />
       )}

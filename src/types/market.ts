@@ -1,12 +1,22 @@
 export type ThemeMode = 'dark' | 'light';
 export type LanguageCode = 'en' | 'am';
-export type Timeframe = '1m' | '5m' | '15m' | '1h' | '4h' | '1d' | '1w';
-export type ChartType = 'candles' | 'hollow' | 'bar' | 'line' | 'area';
+export type Timeframe = '1s' | '5s' | '15s' | '1m' | '5m' | '15m' | '1h' | '4h' | '1d' | '1w';
+export type ChartType =
+  | 'candles'
+  | 'hollow'
+  | 'bar'
+  | 'line'
+  | 'area'
+  | 'heikin_ashi'
+  | 'baseline'
+  | 'renko'
+  | 'kagi'
+  | 'line_break';
 export type DataSourceMode = 'auto' | 'binance' | 'local' | 'low-bandwidth';
 export type ProviderId = 'binance' | 'ethiopia-local';
 
-export type AssetClass = 'Crypto' | 'Commodities';
-export type MarketSector = 'Precious Metals' | 'Layer 1' | 'Major Pairs';
+export type AssetClass = 'Crypto' | 'Commodities' | 'Forex' | 'Indices' | 'Stocks';
+export type MarketSector = 'Precious Metals' | 'Layer 1' | 'Major Pairs' | 'Equities';
 
 export interface Instrument {
   id: string;
@@ -72,11 +82,30 @@ export type FeedStatus =
 export type PriceScaleModeType = 'normal' | 'log' | 'percentage' | 'indexed100';
 export type ScalePosition = 'right' | 'left';
 export type GridMode = 'both' | 'vert' | 'horz' | 'none';
-export type LineStyleMode = 'solid' | 'dashed' | 'dotted';
+export type LineStyleMode = 'solid' | 'dashed' | 'dotted' | 'dashdot';
 export type MagnetMode = 'off' | 'weak' | 'strong' | 'magnet';
+export type PrecisionMode =
+  | 'auto'
+  | '0'
+  | '1'
+  | '2'
+  | '3'
+  | '4'
+  | '5'
+  | '6'
+  | '8'
+  | '10'
+  | '12'
+  | '15'
+  | '1/2'
+  | '1/4'
+  | '1/8'
+  | '1/16'
+  | '1/32';
 
 export interface ChartSettings {
   // Symbol & Candles
+  bodyVisible: boolean;
   upColor: string;
   downColor: string;
   borderVisible: boolean;
@@ -85,10 +114,23 @@ export interface ChartSettings {
   wickVisible: boolean;
   wickUpColor: string;
   wickDownColor: string;
+  colorBasedOnPrevClose: boolean;
+  showExtendedHours: boolean;
+  dataAdjustment: 'regular' | 'extended' | 'backadjusted' | 'dividend';
+  showDividends: boolean;
   showLastPriceLine: boolean;
+  lastPriceLineColor: string;
+  lastPriceLineStyle: LineStyleMode;
   showHighLowLines: boolean;
+  highLineColor: string;
+  lowLineColor: string;
   showPrevCloseLine: boolean;
-  precisionMode: 'auto' | '2' | '4' | '6';
+  prevCloseLineColor: string;
+  showBidAskLines: boolean;
+  bidColor: string;
+  askColor: string;
+  symbolLabelFormat: 'symbol' | 'name' | 'both';
+  precisionMode: PrecisionMode;
 
   // Status Line
   statusShowSymbol: boolean;
@@ -97,20 +139,40 @@ export interface ChartSettings {
   statusShowBarChange: boolean;
   statusShowVolume: boolean;
   statusShowIndicators: boolean;
+  statusShowIndicatorInputs: boolean;
   statusShowIndicatorValues: boolean;
+  statusBgEnabled: boolean;
+  statusBgColor: string;
+  statusBgOpacity: number;
 
   // Scales & Lines
   scaleMode: PriceScaleModeType;
   scalePosition: ScalePosition;
+  scalesStackMode: 'auto' | 'stack_left' | 'stack_right';
+  scaleButtonsMode: 'hover' | 'always' | 'hidden';
+  showCurrencyLabel: boolean;
+  lockPriceToBarRatio: boolean;
+  priceToBarRatio: number;
+  scalePriceOnly: boolean;
   invertScale: boolean;
   autoScale: boolean;
+  showSymbolScaleLabel: boolean;
   showLastPriceLabel: boolean;
+  showPrevCloseLabel: boolean;
+  showHighLowLabels: boolean;
+  showIndicatorScaleLabels: boolean;
+  noOverlappingLabels: boolean;
+  showPlusButton: boolean;
   showCountdown: boolean;
   marginTop: number;
   marginBottom: number;
   rightOffsetBars: number;
   barSpacing: number;
   showSeconds: boolean;
+  showWeekdays: boolean;
+  dateFormat: 'MMM DD' | 'YYYY-MM-DD' | 'DD/MM/YY';
+  timeFormat: '24h' | '12h';
+  pinToLeftOnInterval: boolean;
 
   // Canvas & Crosshair
   bgType: 'solid' | 'gradient';
@@ -118,13 +180,43 @@ export interface ChartSettings {
   customBgColor2: string;
   gridMode: GridMode;
   gridColor: string;
+  vertGridColor: string;
+  horzGridColor: string;
   crosshairStyle: LineStyleMode;
   crosshairColor: string;
   magnetMode: MagnetMode;
   scaleFontSize: number;
   scaleTextColor: string;
   showWatermark: boolean;
+  watermarkText: string;
+  watermarkColor: string;
+  watermarkOpacity: number;
   showSessionBreaks: boolean;
+  sessionBreakColor: string;
+  sessionBreakOpacity: number;
+  sessionBreakWidth: number;
+  sessionBreakStyle: LineStyleMode;
+
+  // Trading tab
+  showPositionsOnChart: boolean;
+  showOrdersOnChart: boolean;
+  showReverseButton: boolean;
+  showBrackets: boolean;
+  pnlDisplayMode: 'money' | 'ticks' | 'percent';
+  oneClickTrading: boolean;
+  executionSounds: boolean;
+  tradeNotifications: boolean;
+
+  // Alerts & Events tab
+  showAlertLines: boolean;
+  showEarningsMarkers: boolean;
+  earningsColor: string;
+  showSplitsMarkers: boolean;
+  splitsColor: string;
+  showDividendMarkers: boolean;
+  dividendColor: string;
+  showEconomicMarkers: boolean;
+  economicColor: string;
 
   // Behavior
   confirmClearDrawings: boolean;
@@ -137,13 +229,74 @@ export interface IndicatorSettings {
   ema9: boolean;
   ema20: boolean;
   ema50: boolean;
+  wma20: boolean;
+  hma20: boolean;
   bollinger: boolean;
+  keltner: boolean;
+  donchian: boolean;
   vwap: boolean;
+  psar: boolean;
+  supertrend: boolean;
+  pivots: boolean;
   rsi14: boolean;
   macd: boolean;
   stochastic: boolean;
+  cci20: boolean;
+  williamsR: boolean;
   atr14: boolean;
+  obv: boolean;
+  ao: boolean;
   asianSession: boolean;
+}
+
+export type IndicatorPlotType = 'line' | 'histogram' | 'area' | 'circles';
+
+export interface IndicatorConfigEntry {
+  period: number;
+  period2?: number;
+  mult?: number;
+  source?: 'close' | 'open' | 'high' | 'low' | 'hl2';
+  color: string;
+  color2?: string;
+  lineWidth: number;
+  opacity: number;
+  plotType: IndicatorPlotType;
+}
+
+export interface IndicatorColorSettings {
+  sma20: string;
+  sma50: string;
+  sma200: string;
+  ema9: string;
+  ema20: string;
+  ema50: string;
+  wma20: string;
+  hma20: string;
+  bollinger: string;
+  keltner: string;
+  donchian: string;
+  vwap: string;
+  psar: string;
+  supertrend: string;
+  pivots: string;
+  rsi14: string;
+  macdLine: string;
+  macdSignal: string;
+  stochK: string;
+  stochD: string;
+  cci20: string;
+  williamsR: string;
+  atr14: string;
+  obv: string;
+  ao: string;
+}
+
+export interface IndicatorTemplate {
+  id: string;
+  name: string;
+  interval?: Timeframe | 'any';
+  indicators: IndicatorSettings;
+  indicatorColors: IndicatorColorSettings;
 }
 
 export interface AsianSessionSettings {
@@ -169,20 +322,38 @@ export interface AsianSessionSettings {
 export type DrawingToolMode =
   | 'crosshair'
   | 'dot'
+  | 'arrow_cursor'
   | 'eraser'
   | 'trendline'
   | 'ray'
   | 'extended'
   | 'infoline'
+  | 'trendangle'
   | 'hline'
   | 'hray'
   | 'vline'
   | 'crossline'
   | 'channel'
+  | 'regression'
+  | 'flatchannel'
+  | 'disjoint'
   | 'pitchfork'
+  | 'andrews'
+  | 'cdpitchfork'
   | 'fib'
   | 'fibext'
+  | 'fibtime'
+  | 'fibspeed'
+  | 'fibfan'
+  | 'fibchannel'
+  | 'fibarc'
+  | 'fibspiral'
+  | 'gannbox'
+  | 'gannfan'
+  | 'gannsquare'
+  | 'gannswing'
   | 'rect'
+  | 'rect90'
   | 'ellipse'
   | 'triangle'
   | 'brush'
@@ -192,27 +363,22 @@ export type DrawingToolMode =
   | 'text'
   | 'callout'
   | 'pricelabel'
+  | 'pricenote'
+  | 'emoji'
+  | 'headshoulders'
+  | 'elliott_impulse'
+  | 'elliott_corr'
   | 'long'
   | 'short'
+  | 'pricerange'
+  | 'daterange'
   | 'range'
+  | 'cycleline'
+  | 'cycleband'
+  | 'anchored_vwap'
   | 'measure';
 
-export interface IndicatorColorSettings {
-  sma20: string;
-  sma50: string;
-  sma200: string;
-  ema9: string;
-  ema20: string;
-  ema50: string;
-  bollinger: string;
-  vwap: string;
-  rsi14: string;
-  macdLine: string;
-  macdSignal: string;
-  stochK: string;
-  stochD: string;
-  atr14: string;
-}
+export type MarkerEndStyle = 'none' | 'arrow' | 'circle' | 'square' | 'cross';
 
 export interface ChartPoint {
   time: number;
@@ -221,8 +387,35 @@ export interface ChartPoint {
 
 export interface DrawingStyleProps {
   color: string;
-  lineWidth?: number;
+  opacity?: number; // 0-100
+  lineWidth?: number; // 1-20
   lineStyle?: LineStyleMode;
+  startMarker?: MarkerEndStyle;
+  endMarker?: MarkerEndStyle;
+  extendLeft?: boolean;
+  extendRight?: boolean;
+  showPriceLabels?: boolean;
+  priceLabelColor?: string;
+  fontSize?: number;
+  bold?: boolean;
+  italic?: boolean;
+  fillVisible?: boolean;
+  fillColor?: string;
+  fillOpacity?: number; // 0-100
+  borderVisible?: boolean;
+  borderColor?: string;
+  borderWidth?: number;
+  borderStyle?: LineStyleMode;
+  textColor?: string;
+  alignV?: 'top' | 'middle' | 'bottom';
+  alignH?: 'left' | 'center' | 'right';
+  labelBgVisible?: boolean;
+  labelBgColor?: string;
+  labelBgOpacity?: number;
+  showStats?: boolean;
+  visibleIntervals?: Timeframe[] | 'all' | 'current';
+  createdInterval?: Timeframe;
+  locked?: boolean;
 }
 
 export interface TwoPointDrawing extends DrawingStyleProps {
@@ -232,18 +425,43 @@ export interface TwoPointDrawing extends DrawingStyleProps {
     | 'ray'
     | 'extended'
     | 'infoline'
+    | 'trendangle'
     | 'fib'
+    | 'fibtime'
+    | 'fibspeed'
+    | 'fibfan'
+    | 'fibarc'
+    | 'fibspiral'
+    | 'gannbox'
+    | 'gannfan'
+    | 'gannsquare'
+    | 'gannswing'
+    | 'regression'
     | 'rect'
+    | 'rect90'
     | 'ellipse'
     | 'arrow'
-    | 'range';
+    | 'pricerange'
+    | 'daterange'
+    | 'range'
+    | 'cycleline'
+    | 'cycleband';
   p1: ChartPoint;
   p2: ChartPoint;
 }
 
 export interface ThreePointDrawing extends DrawingStyleProps {
   id: string;
-  type: 'channel' | 'fibext' | 'triangle' | 'pitchfork';
+  type:
+    | 'channel'
+    | 'flatchannel'
+    | 'disjoint'
+    | 'fibext'
+    | 'fibchannel'
+    | 'triangle'
+    | 'pitchfork'
+    | 'andrews'
+    | 'cdpitchfork';
   p1: ChartPoint;
   p2: ChartPoint;
   p3: ChartPoint;
@@ -251,20 +469,26 @@ export interface ThreePointDrawing extends DrawingStyleProps {
 
 export interface SingleLevelDrawing extends DrawingStyleProps {
   id: string;
-  type: 'hline' | 'hray' | 'vline' | 'crossline' | 'pricelabel';
+  type: 'hline' | 'hray' | 'vline' | 'crossline' | 'pricelabel' | 'pricenote' | 'anchored_vwap';
   p1: ChartPoint;
   label?: string;
 }
 
 export interface PolyDrawing extends DrawingStyleProps {
   id: string;
-  type: 'brush' | 'highlighter' | 'path';
+  type:
+    | 'brush'
+    | 'highlighter'
+    | 'path'
+    | 'headshoulders'
+    | 'elliott_impulse'
+    | 'elliott_corr';
   points: ChartPoint[];
 }
 
 export interface TextDrawing extends DrawingStyleProps {
   id: string;
-  type: 'text' | 'callout';
+  type: 'text' | 'callout' | 'emoji';
   p1: ChartPoint;
   p2?: ChartPoint;
   text: string;
@@ -286,6 +510,99 @@ export type ChartDrawing =
   | PolyDrawing
   | TextDrawing
   | PositionDrawing;
+
+export interface DrawingTemplate {
+  id: string;
+  name: string;
+  drawingType: string;
+  style: DrawingStyleProps;
+}
+
+export type AlertConditionType = 'price' | 'indicator' | 'drawing' | 'strategy';
+export type AlertOperator =
+  | 'cross_above'
+  | 'cross_below'
+  | 'greater_than'
+  | 'less_than'
+  | 'entering'
+  | 'exiting'
+  | 'inside'
+  | 'outside';
+export type AlertFrequency = 'once' | 'every_time' | 'once_per_bar_close' | 'once_per_minute';
+
+export interface PriceAlert {
+  id: string;
+  symbolId: string;
+  name: string;
+  conditionType: AlertConditionType;
+  operator: AlertOperator;
+  value: number;
+  value2?: number;
+  indicatorKey?: keyof IndicatorSettings;
+  frequency: AlertFrequency;
+  durationMonths: 1 | 2 | 0; // 0 = unlimited
+  notifyPopup: boolean;
+  notifyEmail: boolean;
+  notifySms: boolean;
+  notifyPush: boolean;
+  webhookUrl: string;
+  active: boolean;
+  triggeredCount: number;
+  lastTriggeredAt?: number;
+  createdAt: number;
+}
+
+export interface SimulatedPosition {
+  id: string;
+  symbolId: string;
+  side: 'long' | 'short';
+  size: number;
+  entryPrice: number;
+  tpPrice?: number;
+  slPrice?: number;
+  openedAt: number;
+}
+
+export interface CustomChartEvent {
+  id: string;
+  symbolId: string;
+  time: number;
+  kind: 'earnings' | 'split' | 'dividend' | 'economic' | 'custom';
+  title: string;
+  color?: string;
+}
+
+export interface PineScriptItem {
+  id: string;
+  name: string;
+  kind: 'indicator' | 'strategy' | 'screener';
+  code: string;
+  enabled: boolean;
+}
+
+export interface SavedLayout {
+  id: string;
+  name: string;
+  splitMode: SplitLayoutMode;
+  activeSymbol: string;
+  timeframe: Timeframe;
+  chartType: ChartType;
+  indicators: IndicatorSettings;
+  updatedAt: number;
+}
+
+export interface ScreenerPreset {
+  id: string;
+  name: string;
+  assetFilter: AssetClass | 'all';
+  minRsi?: number;
+  maxRsi?: number;
+  minChangePct?: number;
+  sortBy: 'symbol' | 'price' | 'changePct24h' | 'volume24h' | 'rsi';
+  sortDir: 'asc' | 'desc';
+}
+
+export type SplitLayoutMode = '1x1' | '2x1' | '1x2' | '2x2';
 
 export interface ForexFactoryEvent {
   id: string;

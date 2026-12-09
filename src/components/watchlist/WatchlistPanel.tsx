@@ -1,5 +1,6 @@
 import React, { useState } from 'react';
 import {
+  FolderPlus,
   GripVertical,
   PanelRightClose,
   Pin,
@@ -14,6 +15,7 @@ import { TickerQuote } from '../../types/market';
 import { formatPrice, precisionFor } from '../../utils/indicators';
 import { Button } from '../ui/Button';
 import { Input } from '../ui/Input';
+import { Select } from '../ui/Select';
 
 interface WatchlistPanelProps {
   quotes: Record<string, TickerQuote>;
@@ -34,6 +36,10 @@ export const WatchlistPanel: React.FC<WatchlistPanelProps> = ({
     setWatchlistWidth,
     setWatchlistOpen,
     watchlist,
+    watchlistsByName,
+    activeWatchlistName,
+    switchWatchlist,
+    createWatchlist,
     pinnedSymbols,
     removeSymbolFromWatchlist,
     togglePinSymbol,
@@ -42,6 +48,8 @@ export const WatchlistPanel: React.FC<WatchlistPanelProps> = ({
 
   const [filterText, setFilterText] = useState('');
   const [dragIndex, setDragIndex] = useState<number | null>(null);
+  const [creatingList, setCreatingList] = useState(false);
+  const [newListName, setNewListName] = useState('');
 
   const handleSelectSymbol = (id: string) => {
     setActiveSymbol(id);
@@ -80,6 +88,8 @@ export const WatchlistPanel: React.FC<WatchlistPanelProps> = ({
     ...watchlist.filter((id) => !pinnedSymbols.includes(id)),
   ].filter(matchesFilter);
 
+  const listNames = Object.keys(watchlistsByName);
+
   return (
     <aside
       aria-label={t(language, 'watchlist')}
@@ -96,12 +106,26 @@ export const WatchlistPanel: React.FC<WatchlistPanelProps> = ({
         />
       )}
 
-      {/* Header */}
-      <div className="h-10 px-3 border-b border-[var(--border-subtle)] flex items-center justify-between gap-2 shrink-0">
-        <span className="text-[13px] font-semibold text-[var(--text-primary)]">
-          {t(language, 'watchlist')}
-        </span>
-        <div className="flex items-center gap-1">
+      {/* Header with Multi-Watchlist Switcher */}
+      <div className="h-10 px-2.5 border-b border-[var(--border-subtle)] flex items-center justify-between gap-1.5 shrink-0">
+        <div className="flex items-center gap-1 min-w-0">
+          <Select
+            aria-label="Active watchlist"
+            value={activeWatchlistName}
+            onChange={(e) => switchWatchlist(e.target.value)}
+            options={listNames.map((n) => ({ value: n, label: n }))}
+            className="h-7 text-[12px] font-semibold max-w-[140px]"
+          />
+          <Button
+            size="xs"
+            onClick={() => setCreatingList((v) => !v)}
+            title="New watchlist"
+            aria-label="Create new watchlist"
+          >
+            <FolderPlus className="w-3.5 h-3.5" />
+          </Button>
+        </div>
+        <div className="flex items-center gap-1 shrink-0">
           <Button
             size="xs"
             onClick={onOpenSearch}
@@ -125,13 +149,39 @@ export const WatchlistPanel: React.FC<WatchlistPanelProps> = ({
         </div>
       </div>
 
+      {creatingList && (
+        <form
+          onSubmit={(e) => {
+            e.preventDefault();
+            if (newListName.trim()) {
+              createWatchlist(newListName.trim());
+              setNewListName('');
+              setCreatingList(false);
+            }
+          }}
+          className="p-2 border-b border-[var(--border-subtle)] bg-[var(--bg-elevated)] flex items-center gap-1.5 shrink-0"
+        >
+          <input
+            type="text"
+            placeholder="New watchlist name..."
+            value={newListName}
+            onChange={(e) => setNewListName(e.target.value)}
+            autoFocus
+            className="flex-1 h-7 px-2 rounded-[var(--radius-sm)] bg-[var(--bg-input)] border border-[var(--border-default)] text-[11px]"
+          />
+          <Button type="submit" size="xs" variant="primary">
+            Add
+          </Button>
+        </form>
+      )}
+
       {/* Filter input */}
       <div className="p-2 border-b border-[var(--border-subtle)] shrink-0">
         <Input
           value={filterText}
           onChange={(e) => setFilterText(e.target.value)}
           onClear={() => setFilterText('')}
-          placeholder="Filter major pairs..."
+          placeholder="Filter symbols..."
           leftIcon={<Search className="w-3.5 h-3.5" />}
         />
       </div>

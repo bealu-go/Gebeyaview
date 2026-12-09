@@ -1,13 +1,16 @@
 import { Instrument, Timeframe } from '../types/market';
 
-export const TIMEFRAMES: { id: Timeframe; label: string; seconds: number }[] = [
-  { id: '1m', label: '1m', seconds: 60 },
-  { id: '5m', label: '5m', seconds: 300 },
-  { id: '15m', label: '15m', seconds: 900 },
-  { id: '1h', label: '1H', seconds: 3600 },
-  { id: '4h', label: '4H', seconds: 14400 },
-  { id: '1d', label: 'D', seconds: 86400 },
-  { id: '1w', label: 'W', seconds: 604800 },
+export const TIMEFRAMES: { id: Timeframe; label: string; seconds: number; primary?: boolean }[] = [
+  { id: '1s', label: '1s', seconds: 1 },
+  { id: '5s', label: '5s', seconds: 5 },
+  { id: '15s', label: '15s', seconds: 15 },
+  { id: '1m', label: '1m', seconds: 60, primary: true },
+  { id: '5m', label: '5m', seconds: 300, primary: true },
+  { id: '15m', label: '15m', seconds: 900, primary: true },
+  { id: '1h', label: '1H', seconds: 3600, primary: true },
+  { id: '4h', label: '4H', seconds: 14400, primary: true },
+  { id: '1d', label: 'D', seconds: 86400, primary: true },
+  { id: '1w', label: 'W', seconds: 604800, primary: true },
 ];
 
 export const CORE_INSTRUMENTS: Instrument[] = [

@@ -79,20 +79,61 @@ export function computeEMA(candles: Candle[], period: number): LinePoint[] {
   return out;
 }
 
-export function computeVWAP(candles: Candle[]): LinePoint[] {
+export function computeWMA(candles: Candle[], period: number): LinePoint[] {
+  const out: LinePoint[] = [];
+  if (candles.length < period) return out;
+  const denom = (period * (period + 1)) / 2;
+  for (let i = period - 1; i < candles.length; i++) {
+    let sum = 0;
+    for (let j = 0; j < period; j++) {
+      sum += candles[i - period + 1 + j].close * (j + 1);
+    }
+    out.push({ time: candles[i].time, value: sum / denom });
+  }
+  return out;
+}
+
+export function computeHMA(candles: Candle[], period = 20): LinePoint[] {
+  if (candles.length < period + 4) return [];
+  const half = Math.max(2, Math.floor(period / 2));
+  const sqrtP = Math.max(2, Math.round(Math.sqrt(period)));
+  const wHalf = computeWMA(candles, half);
+  const wFull = computeWMA(candles, period);
+  const fullMap = new Map<number, number>(wFull.map((p) => [p.time, p.value]));
+  const diffCandles: Candle[] = [];
+  for (const p of wHalf) {
+    const f = fullMap.get(p.time);
+    if (f !== undefined) {
+      diffCandles.push({
+        time: p.time,
+        open: p.value * 2 - f,
+        high: p.value * 2 - f,
+        low: p.value * 2 - f,
+        close: p.value * 2 - f,
+        volume: 0,
+      });
+    }
+  }
+  return computeWMA(diffCandles, sqrtP);
+}
+
+export function computeVWAP(candles: Candle[], anchorStartIndex = 0): LinePoint[] {
   const out: LinePoint[] = [];
   if (candles.length === 0) return out;
   let cumPV = 0;
   let cumVol = 0;
   let currentDay = '';
 
-  for (const c of candles) {
-    const d = new Date(c.time * 1000);
-    const dayKey = `${d.getUTCFullYear()}-${d.getUTCMonth()}-${d.getUTCDate()}`;
-    if (dayKey !== currentDay) {
-      currentDay = dayKey;
-      cumPV = 0;
-      cumVol = 0;
+  for (let i = Math.max(0, anchorStartIndex); i < candles.length; i++) {
+    const c = candles[i];
+    if (anchorStartIndex === 0) {
+      const d = new Date(c.time * 1000);
+      const dayKey = `${d.getUTCFullYear()}-${d.getUTCMonth()}-${d.getUTCDate()}`;
+      if (dayKey !== currentDay) {
+        currentDay = dayKey;
+        cumPV = 0;
+        cumVol = 0;
+      }
     }
     const typical = (c.high + c.low + c.close) / 3;
     const vol = Math.max(0.0001, c.volume);
@@ -127,6 +168,150 @@ export function computeBollinger(candles: Candle[], period = 20, mult = 2): Boll
   return { upper, middle, lower };
 }
 
+export function computeKeltner(candles: Candle[], period = 20, mult = 1.5): BollingerOutput {
+  const ema = computeEMA(candles, period);
+  const atr = computeATR(candles, period);
+  const atrMap = new Map<number, number>(atr.map((p) => [p.time, p.value]));
+  const upper: LinePoint[] = [];
+  const middle: LinePoint[] = [];
+  const lower: LinePoint[] = [];
+  for (const p of ema) {
+    const a = atrMap.get(p.time);
+    if (a !== undefined) {
+      middle.push({ time: p.time, value: p.value });
+      upper.push({ time: p.time, value: p.value + mult * a });
+      lower.push({ time: p.time, value: p.value - mult * a });
+    }
+  }
+  return { upper, middle, lower };
+}
+
+export function computeDonchian(candles: Candle[], period = 20): BollingerOutput {
+  const upper: LinePoint[] = [];
+  const middle: LinePoint[] = [];
+  const lower: LinePoint[] = [];
+  if (candles.length < period) return { upper, middle, lower };
+  for (let i = period - 1; i < candles.length; i++) {
+    let hh = -Infinity;
+    let ll = Infinity;
+    for (let j = i - period + 1; j <= i; j++) {
+      if (candles[j].high > hh) hh = candles[j].high;
+      if (candles[j].low < ll) ll = candles[j].low;
+    }
+    const t = candles[i].time;
+    upper.push({ time: t, value: hh });
+    lower.push({ time: t, value: ll });
+    middle.push({ time: t, value: (hh + ll) / 2 });
+  }
+  return { upper, middle, lower };
+}
+
+export function computeParabolicSAR(
+  candles: Candle[],
+  step = 0.02,
+  maxStep = 0.2
+): LinePoint[] {
+  if (candles.length < 3) return [];
+  const out: LinePoint[] = [];
+  let bull = candles[1].close >= candles[0].close;
+  let sar = bull ? candles[0].low : candles[0].high;
+  let ep = bull ? candles[0].high : candles[0].low;
+  let af = step;
+
+  for (let i = 1; i < candles.length; i++) {
+    const c = candles[i];
+    sar = sar + af * (ep - sar);
+    if (bull) {
+      if (c.low < sar) {
+        bull = false;
+        sar = ep;
+        ep = c.low;
+        af = step;
+      } else {
+        if (c.high > ep) {
+          ep = c.high;
+          af = Math.min(maxStep, af + step);
+        }
+        sar = Math.min(sar, candles[i - 1].low, i > 1 ? candles[i - 2].low : candles[i - 1].low);
+      }
+    } else {
+      if (c.high > sar) {
+        bull = true;
+        sar = ep;
+        ep = c.high;
+        af = step;
+      } else {
+        if (c.low < ep) {
+          ep = c.low;
+          af = Math.min(maxStep, af + step);
+        }
+        sar = Math.max(sar, candles[i - 1].high, i > 1 ? candles[i - 2].high : candles[i - 1].high);
+      }
+    }
+    out.push({ time: c.time, value: sar });
+  }
+  return out;
+}
+
+export function computeSupertrend(
+  candles: Candle[],
+  period = 10,
+  mult = 3
+): LinePoint[] {
+  const atr = computeATR(candles, period);
+  const atrMap = new Map<number, number>(atr.map((p) => [p.time, p.value]));
+  const out: LinePoint[] = [];
+  let prevUpper = 0;
+  let prevLower = 0;
+  let trendUp = true;
+
+  for (let i = 0; i < candles.length; i++) {
+    const c = candles[i];
+    const a = atrMap.get(c.time);
+    if (a === undefined) continue;
+    const hl2 = (c.high + c.low) / 2;
+    let upper = hl2 + mult * a;
+    let lower = hl2 - mult * a;
+    if (prevUpper > 0 && i > 0) {
+      upper = upper < prevUpper || candles[i - 1].close > prevUpper ? upper : prevUpper;
+      lower = lower > prevLower || candles[i - 1].close < prevLower ? lower : prevLower;
+    }
+    if (c.close > prevUpper && prevUpper > 0) trendUp = true;
+    else if (c.close < prevLower && prevLower > 0) trendUp = false;
+    prevUpper = upper;
+    prevLower = lower;
+    out.push({ time: c.time, value: trendUp ? lower : upper });
+  }
+  return out;
+}
+
+export function computePivotLevel(candles: Candle[]): { p: number; r1: number; s1: number } | null {
+  if (candles.length < 2) return null;
+  const lastDay = Math.floor(candles[candles.length - 1].time / 86400);
+  let hh = -Infinity;
+  let ll = Infinity;
+  let cc = candles[0].close;
+  let found = false;
+  for (const c of candles) {
+    if (Math.floor(c.time / 86400) === lastDay - 1) {
+      hh = Math.max(hh, c.high);
+      ll = Math.min(ll, c.low);
+      cc = c.close;
+      found = true;
+    }
+  }
+  if (!found) {
+    const slice = candles.slice(Math.max(0, candles.length - 30), candles.length - 1);
+    for (const c of slice) {
+      hh = Math.max(hh, c.high);
+      ll = Math.min(ll, c.low);
+      cc = c.close;
+    }
+  }
+  const p = (hh + ll + cc) / 3;
+  return { p, r1: 2 * p - ll, s1: 2 * p - hh };
+}
+
 export function computeRSI(candles: Candle[], period = 14): LinePoint[] {
   const out: LinePoint[] = [];
   if (candles.length <= period) return out;
@@ -155,6 +340,74 @@ export function computeRSI(candles: Candle[], period = 14): LinePoint[] {
     avgLoss = (avgLoss * (period - 1) + loss) / period;
     const rsi = avgLoss === 0 ? 100 : 100 - 100 / (1 + avgGain / avgLoss);
     out.push({ time: candles[i].time, value: rsi });
+  }
+  return out;
+}
+
+export function computeCCI(candles: Candle[], period = 20): LinePoint[] {
+  const out: LinePoint[] = [];
+  if (candles.length < period) return out;
+  for (let i = period - 1; i < candles.length; i++) {
+    const tps: number[] = [];
+    let sum = 0;
+    for (let j = i - period + 1; j <= i; j++) {
+      const tp = (candles[j].high + candles[j].low + candles[j].close) / 3;
+      tps.push(tp);
+      sum += tp;
+    }
+    const sma = sum / period;
+    let dev = 0;
+    for (const tp of tps) dev += Math.abs(tp - sma);
+    const md = dev / period || 0.0001;
+    out.push({ time: candles[i].time, value: (tps[tps.length - 1] - sma) / (0.015 * md) });
+  }
+  return out;
+}
+
+export function computeWilliamsR(candles: Candle[], period = 14): LinePoint[] {
+  const out: LinePoint[] = [];
+  if (candles.length < period) return out;
+  for (let i = period - 1; i < candles.length; i++) {
+    let hh = -Infinity;
+    let ll = Infinity;
+    for (let j = i - period + 1; j <= i; j++) {
+      if (candles[j].high > hh) hh = candles[j].high;
+      if (candles[j].low < ll) ll = candles[j].low;
+    }
+    const denom = hh - ll || 0.0001;
+    out.push({
+      time: candles[i].time,
+      value: ((hh - candles[i].close) / denom) * -100,
+    });
+  }
+  return out;
+}
+
+export function computeOBV(candles: Candle[]): LinePoint[] {
+  if (candles.length === 0) return [];
+  const out: LinePoint[] = [{ time: candles[0].time, value: 0 }];
+  let obv = 0;
+  for (let i = 1; i < candles.length; i++) {
+    if (candles[i].close > candles[i - 1].close) obv += candles[i].volume;
+    else if (candles[i].close < candles[i - 1].close) obv -= candles[i].volume;
+    out.push({ time: candles[i].time, value: obv });
+  }
+  return out;
+}
+
+export function computeAwesomeOscillator(candles: Candle[]): LinePoint[] {
+  if (candles.length < 34) return [];
+  const midCandles: Candle[] = candles.map((c) => {
+    const m = (c.high + c.low) / 2;
+    return { ...c, close: m };
+  });
+  const s5 = computeSMA(midCandles, 5);
+  const s34 = computeSMA(midCandles, 34);
+  const s5Map = new Map<number, number>(s5.map((p) => [p.time, p.value]));
+  const out: LinePoint[] = [];
+  for (const p of s34) {
+    const v5 = s5Map.get(p.time);
+    if (v5 !== undefined) out.push({ time: p.time, value: v5 - p.value });
   }
   return out;
 }

@@ -1,46 +1,56 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { Edit3, Trash2, X } from 'lucide-react';
+import { Edit3, Lock, Sliders, Trash2, Unlock, X } from 'lucide-react';
 import { IChartApi, ISeriesApi, Logical } from 'lightweight-charts';
 import {
   AsianSessionSettings,
   Candle,
   ChartDrawing,
   ChartPoint,
+  ChartSettings,
+  CustomChartEvent,
   DrawingToolMode,
   LineStyleMode,
-  MagnetMode,
-  ScalePosition,
+  MarkerEndStyle,
+  PriceAlert,
+  SimulatedPosition,
+  Timeframe,
 } from '../../types/market';
 import { computeAsianSessions, hexToRgba } from '../../utils/asianSession';
-import { precisionFor } from '../../utils/indicators';
+import { computeVWAP, precisionFor } from '../../utils/indicators';
 import { ColorPickerPopover } from '../ui/ColorPickerPopover';
+import { DrawingContextMenu } from './DrawingContextMenu';
+import { DrawingObjectModal } from './DrawingObjectModal';
 
 interface DrawingOverlayCanvasProps {
+  symbolId: string;
+  timeframe: Timeframe;
   chart: IChartApi | null;
-  series: ISeriesApi<'Candlestick' | 'Bar' | 'Line' | 'Area'> | null;
+  series: ISeriesApi<'Candlestick' | 'Bar' | 'Line' | 'Area' | 'Baseline'> | null;
   candles: Candle[];
   timeframeSeconds: number;
-  scalePosition: ScalePosition;
+  chartSettings: ChartSettings;
   drawingTool: DrawingToolMode;
   stayInDrawingMode: boolean;
   drawings: ChartDrawing[];
   drawingsLocked: boolean;
   drawingsHidden: boolean;
-  magnetMode: MagnetMode;
-  upColor: string;
-  downColor: string;
-  showSessionBreaks: boolean;
+  alerts: PriceAlert[];
+  positions: SimulatedPosition[];
+  customEvents: CustomChartEvent[];
   asianSessionEnabled: boolean;
   asianSessionSettings: AsianSessionSettings;
   onAddDrawing: (d: ChartDrawing) => void;
   onUpdateDrawing: (d: ChartDrawing) => void;
   onRemoveDrawing: (id: string) => void;
+  onReorderDrawing: (id: string, action: 'front' | 'back' | 'up' | 'down') => void;
   onUndoDrawing: () => void;
   onSetDrawingTool: (tool: DrawingToolMode) => void;
+  onReversePosition?: (id: string) => void;
 }
 
 const FIB_LEVELS = [0, 0.236, 0.382, 0.5, 0.618, 0.786, 1];
 const FIB_EXT_LEVELS = [0, 0.382, 0.618, 1, 1.618, 2.618];
+const EMOJI_PRESETS = ['🚀', '🎯', '🔥', '⚠️', '💎', '✅', '❌', '👀', '📈', '📉'];
 
 function distToSegment(
   px: number,
@@ -62,6 +72,7 @@ function getDashArray(style?: LineStyleMode, fallback: LineStyleMode = 'solid'):
   const effective = style ?? fallback;
   if (effective === 'dashed') return [6, 4];
   if (effective === 'dotted') return [2, 3];
+  if (effective === 'dashdot') return [8, 3, 2, 3];
   return [];
 }
 
@@ -148,53 +159,97 @@ interface DragState {
   orig: ChartDrawing;
 }
 
+function isSelectionTool(tool: DrawingToolMode): boolean {
+  return tool === 'crosshair' || tool === 'dot' || tool === 'arrow_cursor';
+}
+
+function isTwoPointTool(tool: DrawingToolMode): boolean {
+  return (
+    tool === 'trendline' ||
+    tool === 'ray' ||
+    tool === 'extended' ||
+    tool === 'infoline' ||
+    tool === 'trendangle' ||
+    tool === 'fib' ||
+    tool === 'fibtime' ||
+    tool === 'fibspeed' ||
+    tool === 'fibfan' ||
+    tool === 'fibarc' ||
+    tool === 'fibspiral' ||
+    tool === 'gannbox' ||
+    tool === 'gannfan' ||
+    tool === 'gannsquare' ||
+    tool === 'gannswing' ||
+    tool === 'regression' ||
+    tool === 'rect' ||
+    tool === 'rect90' ||
+    tool === 'ellipse' ||
+    tool === 'arrow' ||
+    tool === 'pricerange' ||
+    tool === 'daterange' ||
+    tool === 'range' ||
+    tool === 'cycleline' ||
+    tool === 'cycleband'
+  );
+}
+
+function isThreePointTool(tool: DrawingToolMode): boolean {
+  return (
+    tool === 'channel' ||
+    tool === 'flatchannel' ||
+    tool === 'disjoint' ||
+    tool === 'fibext' ||
+    tool === 'fibchannel' ||
+    tool === 'triangle' ||
+    tool === 'pitchfork' ||
+    tool === 'andrews' ||
+    tool === 'cdpitchfork'
+  );
+}
+
+function isPolyTool(tool: DrawingToolMode): boolean {
+  return (
+    tool === 'path' ||
+    tool === 'headshoulders' ||
+    tool === 'elliott_impulse' ||
+    tool === 'elliott_corr'
+  );
+}
+
 function shiftDrawing(d: ChartDrawing, dt: number, dp: number): ChartDrawing {
   const movePt = (pt: ChartPoint): ChartPoint => ({
     time: pt.time + dt,
     price: pt.price + dp,
   });
 
-  switch (d.type) {
-    case 'hline':
-      return { ...d, p1: { ...d.p1, price: d.p1.price + dp } };
-    case 'vline':
-      return { ...d, p1: { ...d.p1, time: d.p1.time + dt } };
-    case 'hray':
-    case 'crossline':
-    case 'pricelabel':
-      return { ...d, p1: movePt(d.p1) };
-    case 'trendline':
-    case 'ray':
-    case 'extended':
-    case 'infoline':
-    case 'fib':
-    case 'rect':
-    case 'ellipse':
-    case 'arrow':
-    case 'range':
-      return { ...d, p1: movePt(d.p1), p2: movePt(d.p2) };
-    case 'channel':
-    case 'fibext':
-    case 'triangle':
-    case 'pitchfork':
-      return { ...d, p1: movePt(d.p1), p2: movePt(d.p2), p3: movePt(d.p3) };
-    case 'brush':
-    case 'highlighter':
-    case 'path':
-      return { ...d, points: d.points.map(movePt) };
-    case 'text':
-    case 'callout':
-      return { ...d, p1: movePt(d.p1), p2: d.p2 ? movePt(d.p2) : undefined };
-    case 'long':
-    case 'short':
-      return {
-        ...d,
-        entry: movePt(d.entry),
-        endTime: d.endTime + dt,
-        tpPrice: d.tpPrice + dp,
-        slPrice: d.slPrice + dp,
-      };
+  if (d.type === 'hline') {
+    return { ...d, p1: { ...d.p1, price: d.p1.price + dp } };
   }
+  if (d.type === 'vline') {
+    return { ...d, p1: { ...d.p1, time: d.p1.time + dt } };
+  }
+  if ('points' in d) {
+    return { ...d, points: d.points.map(movePt) };
+  }
+  if (d.type === 'long' || d.type === 'short') {
+    return {
+      ...d,
+      entry: movePt(d.entry),
+      endTime: d.endTime + dt,
+      tpPrice: d.tpPrice + dp,
+      slPrice: d.slPrice + dp,
+    };
+  }
+  if ('p3' in d) {
+    return { ...d, p1: movePt(d.p1), p2: movePt(d.p2), p3: movePt(d.p3) };
+  }
+  if ('p2' in d && d.p2) {
+    return { ...d, p1: movePt(d.p1), p2: movePt(d.p2) };
+  }
+  if ('p1' in d) {
+    return { ...d, p1: movePt(d.p1) } as ChartDrawing;
+  }
+  return d;
 }
 
 function updateDrawingHandle(
@@ -202,99 +257,133 @@ function updateDrawingHandle(
   handleKey: string,
   pt: ChartPoint
 ): ChartDrawing {
-  switch (orig.type) {
-    case 'hline':
-    case 'hray':
-    case 'vline':
-    case 'crossline':
-    case 'pricelabel':
-      return { ...orig, p1: pt };
-    case 'trendline':
-    case 'ray':
-    case 'extended':
-    case 'infoline':
-    case 'fib':
-    case 'arrow':
-    case 'ellipse':
-      return handleKey === 'p1' ? { ...orig, p1: pt } : { ...orig, p2: pt };
-    case 'rect':
-    case 'range':
-      if (handleKey === 'p1') return { ...orig, p1: pt };
-      if (handleKey === 'p2') return { ...orig, p2: pt };
-      if (handleKey === 'c12') {
-        return {
-          ...orig,
-          p1: { time: pt.time, price: orig.p1.price },
-          p2: { time: orig.p2.time, price: pt.price },
-        };
+  if ('points' in orig) {
+    if (handleKey.startsWith('pt_')) {
+      const idx = Number(handleKey.slice(3));
+      const next = [...orig.points];
+      if (idx >= 0 && idx < next.length) {
+        next[idx] = pt;
+        return { ...orig, points: next };
       }
-      if (handleKey === 'c21') {
-        return {
-          ...orig,
-          p1: { time: orig.p1.time, price: pt.price },
-          p2: { time: pt.time, price: orig.p2.price },
-        };
-      }
-      return orig;
-    case 'channel':
-    case 'fibext':
-    case 'triangle':
-    case 'pitchfork':
-      if (handleKey === 'p1') return { ...orig, p1: pt };
-      if (handleKey === 'p2') return { ...orig, p2: pt };
-      return { ...orig, p3: pt };
-    case 'text':
-    case 'callout':
-      if (handleKey === 'p2' && orig.p2) return { ...orig, p2: pt };
-      return { ...orig, p1: pt };
-    case 'long':
-    case 'short':
-      if (handleKey === 'entry') {
-        return { ...orig, entry: pt };
-      }
-      if (handleKey === 'tp') {
-        return { ...orig, tpPrice: pt.price };
-      }
-      if (handleKey === 'sl') {
-        return { ...orig, slPrice: pt.price };
-      }
-      if (handleKey === 'end') {
-        return { ...orig, endTime: pt.time };
-      }
-      return orig;
-    case 'brush':
-    case 'highlighter':
-    case 'path':
-      return orig;
+    }
+    return orig;
   }
+  if (orig.type === 'long' || orig.type === 'short') {
+    if (handleKey === 'entry') return { ...orig, entry: pt };
+    if (handleKey === 'tp') return { ...orig, tpPrice: pt.price };
+    if (handleKey === 'sl') return { ...orig, slPrice: pt.price };
+    if (handleKey === 'end') return { ...orig, endTime: pt.time };
+    return orig;
+  }
+  if (orig.type === 'rect' || orig.type === 'rect90' || orig.type === 'range' || orig.type === 'gannbox' || orig.type === 'gannsquare') {
+    if (handleKey === 'p1') return { ...orig, p1: pt };
+    if (handleKey === 'p2') return { ...orig, p2: pt };
+    if (handleKey === 'c12') {
+      return {
+        ...orig,
+        p1: { time: pt.time, price: orig.p1.price },
+        p2: { time: orig.p2.time, price: pt.price },
+      };
+    }
+    if (handleKey === 'c21') {
+      return {
+        ...orig,
+        p1: { time: orig.p1.time, price: pt.price },
+        p2: { time: pt.time, price: orig.p2.price },
+      };
+    }
+    return orig;
+  }
+  if ('p3' in orig) {
+    if (handleKey === 'p1') return { ...orig, p1: pt };
+    if (handleKey === 'p2') return { ...orig, p2: pt };
+    return { ...orig, p3: pt };
+  }
+  if ('p2' in orig && orig.p2) {
+    return handleKey === 'p1' ? { ...orig, p1: pt } : { ...orig, p2: pt };
+  }
+  return { ...orig, p1: pt } as ChartDrawing;
+}
+
+function drawEndMarker(
+  ctx: CanvasRenderingContext2D,
+  style: MarkerEndStyle | undefined,
+  x: number,
+  y: number,
+  angle: number,
+  color: string
+) {
+  if (!style || style === 'none') return;
+  ctx.save();
+  ctx.fillStyle = color;
+  ctx.strokeStyle = color;
+  if (style === 'arrow') {
+    const headLen = 11;
+    ctx.beginPath();
+    ctx.moveTo(x, y);
+    ctx.lineTo(
+      x - headLen * Math.cos(angle - Math.PI / 6),
+      y - headLen * Math.sin(angle - Math.PI / 6)
+    );
+    ctx.lineTo(
+      x - headLen * Math.cos(angle + Math.PI / 6),
+      y - headLen * Math.sin(angle + Math.PI / 6)
+    );
+    ctx.closePath();
+    ctx.fill();
+  } else if (style === 'circle') {
+    ctx.beginPath();
+    ctx.arc(x, y, 4, 0, Math.PI * 2);
+    ctx.fill();
+  } else if (style === 'square') {
+    ctx.fillRect(x - 4, y - 4, 8, 8);
+  } else if (style === 'cross') {
+    ctx.lineWidth = 1.8;
+    ctx.beginPath();
+    ctx.moveTo(x - 4, y - 4);
+    ctx.lineTo(x + 4, y + 4);
+    ctx.moveTo(x + 4, y - 4);
+    ctx.lineTo(x - 4, y + 4);
+    ctx.stroke();
+  }
+  ctx.restore();
 }
 
 export const DrawingOverlayCanvas: React.FC<DrawingOverlayCanvasProps> = ({
+  symbolId,
+  timeframe,
   chart,
   series,
   candles,
   timeframeSeconds,
-  scalePosition,
+  chartSettings,
   drawingTool,
   stayInDrawingMode,
   drawings,
   drawingsLocked,
   drawingsHidden,
-  magnetMode,
-  upColor,
-  downColor,
-  showSessionBreaks,
+  alerts,
+  positions,
+  customEvents,
   asianSessionEnabled,
   asianSessionSettings,
   onAddDrawing,
   onUpdateDrawing,
   onRemoveDrawing,
+  onReorderDrawing,
   onUndoDrawing,
   onSetDrawingTool,
 }) => {
   const canvasRef = useRef<HTMLCanvasElement>(null);
 
   const [selectedDrawingId, setSelectedDrawingId] = useState<string | null>(null);
+  const [objectModalId, setObjectModalId] = useState<string | null>(null);
+  const [contextMenu, setContextMenu] = useState<{
+    x: number;
+    y: number;
+    drawing: ChartDrawing;
+  } | null>(null);
+  const [emojiMenu, setEmojiMenu] = useState<{ x: number; y: number; p1: ChartPoint } | null>(null);
   const [editingTextId, setEditingTextId] = useState<string | null>(null);
   const [draftPoints, setDraftPoints] = useState<ChartPoint[]>([]);
   const [cursorPoint, setCursorPoint] = useState<ChartPoint | null>(null);
@@ -306,18 +395,35 @@ export const DrawingOverlayCanvas: React.FC<DrawingOverlayCanvasProps> = ({
     y: number;
     p1: ChartPoint;
     p2?: ChartPoint;
-    mode: 'text' | 'callout';
+    mode: 'text' | 'callout' | 'emoji';
     editId?: string;
   } | null>(null);
   const [textValue, setTextValue] = useState('');
   const dragRef = useRef<DragState | null>(null);
+
+  const visibleDrawings = useMemo(() => {
+    return drawings.filter((d) => {
+      if (!d.visibleIntervals || d.visibleIntervals === 'all') return true;
+      if (d.visibleIntervals === 'current') {
+        return !d.createdInterval || d.createdInterval === timeframe;
+      }
+      if (Array.isArray(d.visibleIntervals)) {
+        return d.visibleIntervals.includes(timeframe);
+      }
+      return true;
+    });
+  }, [drawings, timeframe]);
 
   const selectedDrawing = useMemo(
     () => drawings.find((d) => d.id === selectedDrawingId) ?? null,
     [drawings, selectedDrawingId]
   );
 
-  // Clear selection if drawing disappeared or hidden
+  const objectModalDrawing = useMemo(
+    () => drawings.find((d) => d.id === objectModalId) ?? null,
+    [drawings, objectModalId]
+  );
+
   useEffect(() => {
     if (selectedDrawingId && (!selectedDrawing || drawingsHidden)) {
       setSelectedDrawingId(null);
@@ -335,19 +441,18 @@ export const DrawingOverlayCanvas: React.FC<DrawingOverlayCanvasProps> = ({
     return computeAsianSessions(candles, asianSessionSettings, timeframeSeconds);
   }, [asianSessionEnabled, candles, asianSessionSettings, timeframeSeconds]);
 
-  // Reset in-progress draft when tool changes
   useEffect(() => {
     setDraftPoints([]);
     setBrushPoints([]);
     setIsBrushing(false);
     setCursorPoint(null);
+    setEmojiMenu(null);
     if (drawingTool !== 'measure') setMeasureBox(null);
-    if (drawingTool !== 'crosshair' && drawingTool !== 'dot') {
+    if (!isSelectionTool(drawingTool)) {
       setSelectedDrawingId(null);
     }
   }, [drawingTool]);
 
-  // Keyboard shortcuts: Escape, Enter, Delete/Backspace, Ctrl/Cmd+Z
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
       const target = e.target as HTMLElement | null;
@@ -362,7 +467,9 @@ export const DrawingOverlayCanvas: React.FC<DrawingOverlayCanvasProps> = ({
         setIsBrushing(false);
         setMeasureBox(null);
         setTextModal(null);
+        setEmojiMenu(null);
         setEditingTextId(null);
+        setContextMenu(null);
         setSelectedDrawingId(null);
         onSetDrawingTool('crosshair');
         return;
@@ -378,25 +485,29 @@ export const DrawingOverlayCanvas: React.FC<DrawingOverlayCanvasProps> = ({
 
       if (
         (e.key === 'Delete' || e.key === 'Backspace') &&
-        selectedDrawingId &&
-        !drawingsLocked
+        selectedDrawing &&
+        !drawingsLocked &&
+        !selectedDrawing.locked
       ) {
         e.preventDefault();
-        onRemoveDrawing(selectedDrawingId);
+        onRemoveDrawing(selectedDrawing.id);
         setSelectedDrawingId(null);
         return;
       }
 
-      if (e.key === 'Enter' && drawingTool === 'path' && draftPoints.length >= 2) {
+      if (e.key === 'Enter' && isPolyTool(drawingTool) && draftPoints.length >= 2) {
+        const createdId = `${drawingTool}-${Date.now()}`;
         onAddDrawing({
-          id: `path-${Date.now()}`,
-          type: 'path',
+          id: createdId,
+          type: drawingTool as 'path' | 'headshoulders' | 'elliott_impulse' | 'elliott_corr',
           points: draftPoints,
-          color: '#3b82f6',
+          color: drawingTool === 'path' ? '#3b82f6' : '#f59e0b',
           lineWidth: 1.5,
           lineStyle: 'solid',
+          createdInterval: timeframe,
         });
         setDraftPoints([]);
+        setSelectedDrawingId(createdId);
         finishPlacement();
       }
     };
@@ -405,8 +516,9 @@ export const DrawingOverlayCanvas: React.FC<DrawingOverlayCanvasProps> = ({
   }, [
     drawingTool,
     draftPoints,
-    selectedDrawingId,
+    selectedDrawing,
     drawingsLocked,
+    timeframe,
     onAddDrawing,
     onRemoveDrawing,
     onUndoDrawing,
@@ -475,7 +587,7 @@ export const DrawingOverlayCanvas: React.FC<DrawingOverlayCanvasProps> = ({
       if (idx >= 0 && idx < candles.length) {
         const bar = candles[idx];
         time = bar.time;
-        if (allowMagnet && magnetMode !== 'off') {
+        if (allowMagnet && chartSettings.magnetMode !== 'off') {
           const candidates = [bar.open, bar.high, bar.low, bar.close];
           let best = candidates[0];
           let bestDist = Infinity;
@@ -489,7 +601,7 @@ export const DrawingOverlayCanvas: React.FC<DrawingOverlayCanvasProps> = ({
               }
             }
           }
-          if (magnetMode === 'strong' || bestDist <= 22) {
+          if (chartSettings.magnetMode === 'strong' || bestDist <= 22) {
             priceNum = best;
           }
         }
@@ -502,7 +614,7 @@ export const DrawingOverlayCanvas: React.FC<DrawingOverlayCanvasProps> = ({
 
       return { time, price: priceNum };
     },
-    [chart, series, candles, timeframeSeconds, magnetMode]
+    [chart, series, candles, timeframeSeconds, chartSettings.magnetMode]
   );
 
   const countBarsBetween = useCallback(
@@ -522,14 +634,30 @@ export const DrawingOverlayCanvas: React.FC<DrawingOverlayCanvasProps> = ({
         }
       } else if (d.type === 'vline') {
         const x = timeToX(d.p1.time);
-        if (x !== null) {
-          handles.push({ key: 'p1', x, y: canvasH * 0.5 });
-        }
-      } else if (d.type === 'hray' || d.type === 'crossline' || d.type === 'pricelabel') {
+        if (x !== null) handles.push({ key: 'p1', x, y: canvasH * 0.5 });
+      } else if (
+        d.type === 'hray' ||
+        d.type === 'crossline' ||
+        d.type === 'pricelabel' ||
+        d.type === 'pricenote' ||
+        d.type === 'anchored_vwap'
+      ) {
         const x = timeToX(d.p1.time);
         const y = priceToY(d.p1.price);
         if (x !== null && y !== null) handles.push({ key: 'p1', x, y });
-      } else if (d.type === 'rect' || d.type === 'range') {
+      } else if ('points' in d) {
+        d.points.forEach((pt, idx) => {
+          const x = timeToX(pt.time);
+          const y = priceToY(pt.price);
+          if (x !== null && y !== null) handles.push({ key: `pt_${idx}`, x, y });
+        });
+      } else if (
+        d.type === 'rect' ||
+        d.type === 'rect90' ||
+        d.type === 'range' ||
+        d.type === 'gannbox' ||
+        d.type === 'gannsquare'
+      ) {
         const x1 = timeToX(d.p1.time);
         const y1 = priceToY(d.p1.price);
         const x2 = timeToX(d.p2.time);
@@ -542,46 +670,6 @@ export const DrawingOverlayCanvas: React.FC<DrawingOverlayCanvasProps> = ({
             { key: 'c21', x: x2, y: y1 }
           );
         }
-      } else if (
-        d.type === 'trendline' ||
-        d.type === 'ray' ||
-        d.type === 'extended' ||
-        d.type === 'infoline' ||
-        d.type === 'arrow' ||
-        d.type === 'fib' ||
-        d.type === 'ellipse'
-      ) {
-        const x1 = timeToX(d.p1.time);
-        const y1 = priceToY(d.p1.price);
-        const x2 = timeToX(d.p2.time);
-        const y2 = priceToY(d.p2.price);
-        if (x1 !== null && y1 !== null) handles.push({ key: 'p1', x: x1, y: y1 });
-        if (x2 !== null && y2 !== null) handles.push({ key: 'p2', x: x2, y: y2 });
-      } else if (
-        d.type === 'channel' ||
-        d.type === 'fibext' ||
-        d.type === 'triangle' ||
-        d.type === 'pitchfork'
-      ) {
-        const pts = [
-          { key: 'p1', p: d.p1 },
-          { key: 'p2', p: d.p2 },
-          { key: 'p3', p: d.p3 },
-        ];
-        for (const item of pts) {
-          const x = timeToX(item.p.time);
-          const y = priceToY(item.p.price);
-          if (x !== null && y !== null) handles.push({ key: item.key, x, y });
-        }
-      } else if (d.type === 'text' || d.type === 'callout') {
-        const x1 = timeToX(d.p1.time);
-        const y1 = priceToY(d.p1.price);
-        if (x1 !== null && y1 !== null) handles.push({ key: 'p1', x: x1, y: y1 });
-        if (d.p2) {
-          const x2 = timeToX(d.p2.time);
-          const y2 = priceToY(d.p2.price);
-          if (x2 !== null && y2 !== null) handles.push({ key: 'p2', x: x2, y: y2 });
-        }
       } else if (d.type === 'long' || d.type === 'short') {
         const x1 = timeToX(d.entry.time);
         const x2 = timeToX(d.endTime);
@@ -592,6 +680,27 @@ export const DrawingOverlayCanvas: React.FC<DrawingOverlayCanvasProps> = ({
         if (x1 !== null && yTp !== null) handles.push({ key: 'tp', x: x1, y: yTp });
         if (x1 !== null && ySl !== null) handles.push({ key: 'sl', x: x1, y: ySl });
         if (x2 !== null && yE !== null) handles.push({ key: 'end', x: x2, y: yE });
+      } else if ('p3' in d) {
+        for (const [key, pt] of [
+          ['p1', d.p1],
+          ['p2', d.p2],
+          ['p3', d.p3],
+        ] as const) {
+          const x = timeToX(pt.time);
+          const y = priceToY(pt.price);
+          if (x !== null && y !== null) handles.push({ key, x, y });
+        }
+      } else if ('p2' in d && d.p2) {
+        const x1 = timeToX(d.p1.time);
+        const y1 = priceToY(d.p1.price);
+        const x2 = timeToX(d.p2.time);
+        const y2 = priceToY(d.p2.price);
+        if (x1 !== null && y1 !== null) handles.push({ key: 'p1', x: x1, y: y1 });
+        if (x2 !== null && y2 !== null) handles.push({ key: 'p2', x: x2, y: y2 });
+      } else if ('p1' in d) {
+        const x1 = timeToX(d.p1.time);
+        const y1 = priceToY(d.p1.price);
+        if (x1 !== null && y1 !== null) handles.push({ key: 'p1', x: x1, y: y1 });
       }
       return handles;
     },
@@ -600,15 +709,15 @@ export const DrawingOverlayCanvas: React.FC<DrawingOverlayCanvasProps> = ({
 
   const hitTestDrawing = useCallback(
     (x: number, y: number): string | null => {
-      for (let i = drawings.length - 1; i >= 0; i--) {
-        const d = drawings[i];
+      for (let i = visibleDrawings.length - 1; i >= 0; i--) {
+        const d = visibleDrawings[i];
         if (d.type === 'hline') {
           const py = priceToY(d.p1.price);
           if (py !== null && Math.abs(y - py) < 9) return d.id;
-        } else if (d.type === 'hray') {
+        } else if (d.type === 'hray' || d.type === 'anchored_vwap') {
           const px = timeToX(d.p1.time);
           const py = priceToY(d.p1.price);
-          if (px !== null && py !== null && x >= px - 8 && Math.abs(y - py) < 9) {
+          if (px !== null && py !== null && x >= px - 8 && Math.abs(y - py) < 10) {
             return d.id;
           }
         } else if (d.type === 'vline') {
@@ -620,37 +729,23 @@ export const DrawingOverlayCanvas: React.FC<DrawingOverlayCanvasProps> = ({
           if ((px !== null && Math.abs(x - px) < 9) || (py !== null && Math.abs(y - py) < 9)) {
             return d.id;
           }
-        } else if (d.type === 'pricelabel') {
+        } else if (d.type === 'pricelabel' || d.type === 'pricenote') {
           const px = timeToX(d.p1.time);
           const py = priceToY(d.p1.price);
-          if (px !== null && py !== null && Math.hypot(x - px, y - py) < 38) return d.id;
-        } else if (
-          d.type === 'trendline' ||
-          d.type === 'ray' ||
-          d.type === 'extended' ||
-          d.type === 'infoline' ||
-          d.type === 'arrow'
-        ) {
-          const x1 = timeToX(d.p1.time);
-          const y1 = priceToY(d.p1.price);
-          const x2 = timeToX(d.p2.time);
-          const y2 = priceToY(d.p2.price);
-          if (x1 !== null && y1 !== null && x2 !== null && y2 !== null) {
-            if (distToSegment(x, y, x1, y1, x2, y2) < 10) return d.id;
-          }
-        } else if (d.type === 'rect' || d.type === 'range' || d.type === 'fib' || d.type === 'ellipse') {
-          const x1 = timeToX(d.p1.time);
-          const y1 = priceToY(d.p1.price);
-          const x2 = timeToX(d.p2.time);
-          const y2 = priceToY(d.p2.price);
-          if (x1 !== null && y1 !== null && x2 !== null && y2 !== null) {
-            if (
-              x >= Math.min(x1, x2) - 7 &&
-              x <= Math.max(x1, x2) + 7 &&
-              y >= Math.min(y1, y2) - 7 &&
-              y <= Math.max(y1, y2) + 7
-            ) {
-              return d.id;
+          if (px !== null && py !== null && Math.hypot(x - px, y - py) < 42) return d.id;
+        } else if (d.type === 'text' || d.type === 'callout' || d.type === 'emoji') {
+          const pt = d.p2 ?? d.p1;
+          const px = timeToX(pt.time);
+          const py = priceToY(pt.price);
+          if (px !== null && py !== null && Math.hypot(x - px, y - py) < 42) return d.id;
+        } else if ('points' in d) {
+          for (let j = 0; j < d.points.length - 1; j++) {
+            const x1 = timeToX(d.points[j].time);
+            const y1 = priceToY(d.points[j].price);
+            const x2 = timeToX(d.points[j + 1].time);
+            const y2 = priceToY(d.points[j + 1].price);
+            if (x1 !== null && y1 !== null && x2 !== null && y2 !== null) {
+              if (distToSegment(x, y, x1, y1, x2, y2) < 12) return d.id;
             }
           }
         } else if (d.type === 'long' || d.type === 'short') {
@@ -660,37 +755,15 @@ export const DrawingOverlayCanvas: React.FC<DrawingOverlayCanvasProps> = ({
           const ySl = priceToY(d.slPrice);
           if (x1 !== null && x2 !== null && yTp !== null && ySl !== null) {
             if (
-              x >= Math.min(x1, x2) - 7 &&
-              x <= Math.max(x1, x2) + 7 &&
-              y >= Math.min(yTp, ySl) - 7 &&
-              y <= Math.max(yTp, ySl) + 7
+              x >= Math.min(x1, x2) - 8 &&
+              x <= Math.max(x1, x2) + 8 &&
+              y >= Math.min(yTp, ySl) - 8 &&
+              y <= Math.max(yTp, ySl) + 8
             ) {
               return d.id;
             }
           }
-        } else if (d.type === 'text' || d.type === 'callout') {
-          const pt = d.p2 ?? d.p1;
-          const px = timeToX(pt.time);
-          const py = priceToY(pt.price);
-          if (px !== null && py !== null && Math.hypot(x - px, y - py) < 38) {
-            return d.id;
-          }
-        } else if (d.type === 'brush' || d.type === 'highlighter' || d.type === 'path') {
-          for (let j = 0; j < d.points.length - 1; j++) {
-            const x1 = timeToX(d.points[j].time);
-            const y1 = priceToY(d.points[j].price);
-            const x2 = timeToX(d.points[j + 1].time);
-            const y2 = priceToY(d.points[j + 1].price);
-            if (x1 !== null && y1 !== null && x2 !== null && y2 !== null) {
-              if (distToSegment(x, y, x1, y1, x2, y2) < 11) return d.id;
-            }
-          }
-        } else if (
-          d.type === 'channel' ||
-          d.type === 'fibext' ||
-          d.type === 'triangle' ||
-          d.type === 'pitchfork'
-        ) {
+        } else if ('p3' in d) {
           const x1 = timeToX(d.p1.time);
           const y1 = priceToY(d.p1.price);
           const x2 = timeToX(d.p2.time);
@@ -703,20 +776,53 @@ export const DrawingOverlayCanvas: React.FC<DrawingOverlayCanvasProps> = ({
               return d.id;
             }
           }
+        } else if ('p2' in d && d.p2) {
+          const x1 = timeToX(d.p1.time);
+          const y1 = priceToY(d.p1.price);
+          const x2 = timeToX(d.p2.time);
+          const y2 = priceToY(d.p2.price);
+          if (x1 !== null && y1 !== null && x2 !== null && y2 !== null) {
+            if (
+              d.type === 'rect' ||
+              d.type === 'rect90' ||
+              d.type === 'range' ||
+              d.type === 'pricerange' ||
+              d.type === 'daterange' ||
+              d.type === 'fib' ||
+              d.type === 'ellipse' ||
+              d.type === 'gannbox' ||
+              d.type === 'gannsquare' ||
+              d.type === 'cycleband'
+            ) {
+              if (
+                x >= Math.min(x1, x2) - 8 &&
+                x <= Math.max(x1, x2) + 8 &&
+                y >= Math.min(y1, y2) - 8 &&
+                y <= Math.max(y1, y2) + 8
+              ) {
+                return d.id;
+              }
+            } else if (distToSegment(x, y, x1, y1, x2, y2) < 11) {
+              return d.id;
+            }
+          }
         }
       }
       return null;
     },
-    [drawings, priceToY, timeToX]
+    [visibleDrawings, priceToY, timeToX]
   );
 
   const drawSessionBreaks = useCallback(
     (ctx: CanvasRenderingContext2D, plotLeft: number, plotRight: number, h: number) => {
-      if (!showSessionBreaks || candles.length < 2) return;
+      if (!chartSettings.showSessionBreaks || candles.length < 2) return;
       ctx.save();
-      ctx.strokeStyle = 'rgba(130, 142, 166, 0.25)';
-      ctx.lineWidth = 1;
-      ctx.setLineDash([3, 4]);
+      ctx.strokeStyle = hexToRgba(
+        chartSettings.sessionBreakColor || '#828ea6',
+        (chartSettings.sessionBreakOpacity ?? 25) / 100
+      );
+      ctx.lineWidth = chartSettings.sessionBreakWidth ?? 1;
+      ctx.setLineDash(getDashArray(chartSettings.sessionBreakStyle, 'dashed'));
       let prevDay = Math.floor(candles[0].time / 86400);
       for (let i = 1; i < candles.length; i++) {
         const day = Math.floor(candles[i].time / 86400);
@@ -733,7 +839,168 @@ export const DrawingOverlayCanvas: React.FC<DrawingOverlayCanvasProps> = ({
       }
       ctx.restore();
     },
-    [showSessionBreaks, candles, timeToX]
+    [
+      chartSettings.showSessionBreaks,
+      chartSettings.sessionBreakColor,
+      chartSettings.sessionBreakOpacity,
+      chartSettings.sessionBreakWidth,
+      chartSettings.sessionBreakStyle,
+      candles,
+      timeToX,
+    ]
+  );
+
+  const drawAlertsPositionsEvents = useCallback(
+    (ctx: CanvasRenderingContext2D, plotLeft: number, plotRight: number, h: number) => {
+      ctx.save();
+      ctx.font = "600 10px 'JetBrains Mono', monospace";
+
+      // 1. Alert Lines
+      if (chartSettings.showAlertLines) {
+        for (const al of alerts) {
+          if (!al.active || al.symbolId !== symbolId) continue;
+          const y = priceToY(al.value);
+          if (y === null || y < 0 || y > h) continue;
+          ctx.strokeStyle = '#f59e0b';
+          ctx.lineWidth = 1;
+          ctx.setLineDash([4, 3]);
+          ctx.beginPath();
+          ctx.moveTo(plotLeft, y);
+          ctx.lineTo(plotRight, y);
+          ctx.stroke();
+          ctx.setLineDash([]);
+          ctx.fillStyle = '#f59e0b';
+          ctx.fillRect(plotRight - 88, y - 14, 82, 14);
+          ctx.fillStyle = '#0b0e14';
+          ctx.fillText(`🔔 ${al.value.toFixed(2)}`, plotRight - 84, y - 4);
+        }
+      }
+
+      // 2. Paper Positions & Brackets
+      if (chartSettings.showPositionsOnChart) {
+        const lastPrice = candles[candles.length - 1]?.close ?? 0;
+        for (const pos of positions) {
+          if (pos.symbolId !== symbolId) continue;
+          const y = priceToY(pos.entryPrice);
+          if (y === null) continue;
+          const col = pos.side === 'long' ? chartSettings.upColor : chartSettings.downColor;
+          ctx.strokeStyle = col;
+          ctx.lineWidth = 1.25;
+          ctx.setLineDash([]);
+          ctx.beginPath();
+          ctx.moveTo(plotLeft, y);
+          ctx.lineTo(plotRight, y);
+          ctx.stroke();
+
+          const diff =
+            pos.side === 'long'
+              ? lastPrice - pos.entryPrice
+              : pos.entryPrice - lastPrice;
+          const pnlTxt =
+            chartSettings.pnlDisplayMode === 'percent'
+              ? `${pos.entryPrice ? ((diff / pos.entryPrice) * 100).toFixed(2) : '0.00'}%`
+              : chartSettings.pnlDisplayMode === 'ticks'
+              ? `${Math.round(diff * 100)}t`
+              : `${diff >= 0 ? '+' : ''}$${(diff * pos.size).toFixed(2)}`;
+          const lbl = `${pos.side.toUpperCase()} ${pos.size} · ${pnlTxt}`;
+          ctx.fillStyle = col;
+          ctx.beginPath();
+          ctx.roundRect(plotLeft + 10, y - 18, ctx.measureText(lbl).width + 12, 16, 3);
+          ctx.fill();
+          ctx.fillStyle = '#ffffff';
+          ctx.fillText(lbl, plotLeft + 16, y - 6);
+
+          if (chartSettings.showBrackets) {
+            if (pos.tpPrice) {
+              const yTp = priceToY(pos.tpPrice);
+              if (yTp !== null) {
+                ctx.strokeStyle = chartSettings.upColor;
+                ctx.setLineDash([3, 3]);
+                ctx.beginPath();
+                ctx.moveTo(plotLeft, yTp);
+                ctx.lineTo(plotRight, yTp);
+                ctx.stroke();
+              }
+            }
+            if (pos.slPrice) {
+              const ySl = priceToY(pos.slPrice);
+              if (ySl !== null) {
+                ctx.strokeStyle = chartSettings.downColor;
+                ctx.setLineDash([3, 3]);
+                ctx.beginPath();
+                ctx.moveTo(plotLeft, ySl);
+                ctx.lineTo(plotRight, ySl);
+                ctx.stroke();
+              }
+            }
+            ctx.setLineDash([]);
+          }
+        }
+      }
+
+      // 3. Bottom Event Markers (Earnings / Splits / Dividends / Economic)
+      const eventItems: CustomChartEvent[] = customEvents.filter(
+        (e) => e.symbolId === symbolId
+      );
+      if (candles.length > 20) {
+        if (chartSettings.showEarningsMarkers) {
+          eventItems.push({
+            id: 'auto-earn',
+            symbolId,
+            time: candles[Math.floor(candles.length * 0.45)].time,
+            kind: 'earnings',
+            title: 'E',
+            color: chartSettings.earningsColor,
+          });
+        }
+        if (chartSettings.showSplitsMarkers) {
+          eventItems.push({
+            id: 'auto-split',
+            symbolId,
+            time: candles[Math.floor(candles.length * 0.62)].time,
+            kind: 'split',
+            title: 'S',
+            color: chartSettings.splitsColor,
+          });
+        }
+        if (chartSettings.showDividendMarkers && chartSettings.showDividends) {
+          eventItems.push({
+            id: 'auto-div',
+            symbolId,
+            time: candles[Math.floor(candles.length * 0.78)].time,
+            kind: 'dividend',
+            title: 'D',
+            color: chartSettings.dividendColor,
+          });
+        }
+      }
+
+      for (const ev of eventItems) {
+        const x = timeToX(ev.time);
+        if (x === null || x < plotLeft || x > plotRight) continue;
+        const badgeCol = ev.color ?? '#3b82f6';
+        ctx.fillStyle = badgeCol;
+        ctx.beginPath();
+        ctx.arc(x, h - 18, 8, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.fillStyle = '#ffffff';
+        ctx.textAlign = 'center';
+        ctx.fillText(ev.title.slice(0, 1).toUpperCase(), x, h - 14.5);
+        ctx.textAlign = 'left';
+      }
+
+      ctx.restore();
+    },
+    [
+      alerts,
+      positions,
+      customEvents,
+      symbolId,
+      candles,
+      chartSettings,
+      priceToY,
+      timeToX,
+    ]
   );
 
   const drawAsianSessions = useCallback(
@@ -795,7 +1062,6 @@ export const DrawingOverlayCanvas: React.FC<DrawingOverlayCanvasProps> = ({
         }
         if (left > plotRight + 200) continue;
 
-        // Clean borderless rectangular session shading
         ctx.fillStyle = hexToRgba(
           asianSessionSettings.fillColor,
           asianSessionSettings.fillOpacity
@@ -809,7 +1075,6 @@ export const DrawingOverlayCanvas: React.FC<DrawingOverlayCanvasProps> = ({
               xRayEnd !== null ? Math.max(left + boxW, xRayEnd) : plotRight
             );
 
-        // Horizontal rays to the right for ARH and ARL
         if (asianSessionSettings.showArhArl) {
           ctx.lineWidth = 1.25;
           ctx.setLineDash([]);
@@ -841,7 +1106,6 @@ export const DrawingOverlayCanvas: React.FC<DrawingOverlayCanvasProps> = ({
           );
         }
 
-        // Small dotted horizontal ray to the right from 00:00 candle
         if (
           asianSessionSettings.showMidnightOpen &&
           session.midnightTime !== null &&
@@ -893,14 +1157,23 @@ export const DrawingOverlayCanvas: React.FC<DrawingOverlayCanvasProps> = ({
       const w = plotRight;
       const prec = candles.length > 0 ? precisionFor(candles[candles.length - 1].close) : 2;
       ctx.save();
+      ctx.globalAlpha = (d.opacity ?? 100) / 100;
       ctx.lineWidth = (d.lineWidth ?? 1.5) + (isSelected ? 0.5 : 0);
-      ctx.font = "11px 'JetBrains Mono', monospace";
+      const fontWeight = d.bold ? '700' : '500';
+      const fontStyle = d.italic ? 'italic' : 'normal';
+      const fSize = d.fontSize ?? 11;
+      ctx.font = `${fontStyle} ${fontWeight} ${fSize}px 'JetBrains Mono', monospace`;
+
+      const fillAlpha = ((d.fillVisible === false ? 0 : d.fillOpacity ?? 15) / 100);
 
       const drawBadge = (x: number, y: number, text: string, bg: string, fg = '#fff') => {
+        if (d.showPriceLabels === false && !text.includes('LONG') && !text.includes('SHORT')) {
+          // still show text badges
+        }
         const padX = 6;
         const tw = ctx.measureText(text).width;
         const boxW = tw + padX * 2;
-        const boxH = 18;
+        const boxH = fSize + 7;
         const pos = resolveLabelPos(
           x,
           y - 14,
@@ -911,12 +1184,14 @@ export const DrawingOverlayCanvas: React.FC<DrawingOverlayCanvasProps> = ({
           h,
           placed
         );
-        ctx.fillStyle = bg;
-        ctx.beginPath();
-        ctx.roundRect(pos.x, pos.y, boxW, boxH, 3);
-        ctx.fill();
-        ctx.fillStyle = fg;
-        ctx.fillText(text, pos.x + padX, pos.y + 13);
+        if (d.labelBgVisible !== false) {
+          ctx.fillStyle = d.labelBgColor ?? bg;
+          ctx.beginPath();
+          ctx.roundRect(pos.x, pos.y, boxW, boxH, 3);
+          ctx.fill();
+        }
+        ctx.fillStyle = d.textColor ?? fg;
+        ctx.fillText(text, pos.x + padX, pos.y + fSize + 2);
       };
 
       if (d.type === 'hline') {
@@ -932,7 +1207,9 @@ export const DrawingOverlayCanvas: React.FC<DrawingOverlayCanvasProps> = ({
         ctx.lineTo(w, y);
         ctx.stroke();
         ctx.setLineDash([]);
-        drawBadge(w - 92, y + 6, d.p1.price.toFixed(prec), d.color);
+        if (d.showPriceLabels !== false) {
+          drawBadge(w - 92, y + 6, d.label ? `${d.label} ${d.p1.price.toFixed(prec)}` : d.p1.price.toFixed(prec), d.color);
+        }
       } else if (d.type === 'hray') {
         const x = timeToX(d.p1.time);
         const y = priceToY(d.p1.price);
@@ -943,7 +1220,7 @@ export const DrawingOverlayCanvas: React.FC<DrawingOverlayCanvasProps> = ({
         ctx.strokeStyle = d.color;
         ctx.setLineDash(getDashArray(d.lineStyle, 'solid'));
         ctx.beginPath();
-        ctx.moveTo(x, y);
+        ctx.moveTo(d.extendLeft ? 0 : x, y);
         ctx.lineTo(w, y);
         ctx.stroke();
         ctx.setLineDash([]);
@@ -951,6 +1228,7 @@ export const DrawingOverlayCanvas: React.FC<DrawingOverlayCanvasProps> = ({
         ctx.beginPath();
         ctx.arc(x, y, 3.5, 0, Math.PI * 2);
         ctx.fill();
+        if (d.label) drawBadge(x + 8, y - 4, d.label, d.color);
       } else if (d.type === 'vline') {
         const x = timeToX(d.p1.time);
         if (x === null) {
@@ -979,8 +1257,10 @@ export const DrawingOverlayCanvas: React.FC<DrawingOverlayCanvasProps> = ({
         ctx.lineTo(x, h);
         ctx.stroke();
         ctx.setLineDash([]);
-        drawBadge(w - 92, y + 6, d.p1.price.toFixed(prec), d.color);
-      } else if (d.type === 'pricelabel') {
+        if (d.showPriceLabels !== false) {
+          drawBadge(w - 92, y + 6, d.p1.price.toFixed(prec), d.color);
+        }
+      } else if (d.type === 'pricelabel' || d.type === 'pricenote') {
         const x = timeToX(d.p1.time);
         const y = priceToY(d.p1.price);
         if (x === null || y === null) {
@@ -991,12 +1271,47 @@ export const DrawingOverlayCanvas: React.FC<DrawingOverlayCanvasProps> = ({
         ctx.beginPath();
         ctx.arc(x, y, 3.5, 0, Math.PI * 2);
         ctx.fill();
-        drawBadge(x + 10, y - 4, d.p1.price.toFixed(prec), d.color);
+        const txt =
+          d.type === 'pricenote' && d.label
+            ? `${d.label}: ${d.p1.price.toFixed(prec)}`
+            : d.p1.price.toFixed(prec);
+        drawBadge(x + 10, y - 4, txt, d.color);
+      } else if (d.type === 'anchored_vwap') {
+        const startIdx = candles.findIndex((c) => c.time >= d.p1.time);
+        if (startIdx >= 0) {
+          const pts = computeVWAP(candles, startIdx);
+          ctx.strokeStyle = d.color;
+          ctx.setLineDash(getDashArray(d.lineStyle, 'solid'));
+          ctx.beginPath();
+          let started = false;
+          for (const p of pts) {
+            const px = timeToX(p.time);
+            const py = priceToY(p.value);
+            if (px === null || py === null) continue;
+            if (!started) {
+              ctx.moveTo(px, py);
+              started = true;
+            } else {
+              ctx.lineTo(px, py);
+            }
+          }
+          ctx.stroke();
+        }
+        const ax = timeToX(d.p1.time);
+        const ay = priceToY(d.p1.price);
+        if (ax !== null && ay !== null) {
+          ctx.fillStyle = d.color;
+          ctx.beginPath();
+          ctx.arc(ax, ay, 4, 0, Math.PI * 2);
+          ctx.fill();
+          drawBadge(ax + 6, ay - 6, d.label || 'AVWAP', d.color);
+        }
       } else if (
         d.type === 'trendline' ||
         d.type === 'ray' ||
         d.type === 'extended' ||
         d.type === 'infoline' ||
+        d.type === 'trendangle' ||
         d.type === 'arrow'
       ) {
         const x1 = timeToX(d.p1.time);
@@ -1012,59 +1327,116 @@ export const DrawingOverlayCanvas: React.FC<DrawingOverlayCanvasProps> = ({
         ctx.setLineDash(getDashArray(d.lineStyle, 'solid'));
         ctx.beginPath();
 
-        if (d.type === 'ray' && (x2 !== x1 || y2 !== y1)) {
-          const dx = x2 - x1;
-          const dy = y2 - y1;
-          const scale = (Math.max(w, h) * 3) / (Math.hypot(dx, dy) || 1);
-          ctx.moveTo(x1, y1);
-          ctx.lineTo(x1 + dx * scale, y1 + dy * scale);
-        } else if (d.type === 'extended' && (x2 !== x1 || y2 !== y1)) {
-          const dx = x2 - x1;
-          const dy = y2 - y1;
-          const scale = (Math.max(w, h) * 3) / (Math.hypot(dx, dy) || 1);
-          ctx.moveTo(x1 - dx * scale, y1 - dy * scale);
-          ctx.lineTo(x1 + dx * scale, y1 + dy * scale);
-        } else {
-          ctx.moveTo(x1, y1);
-          ctx.lineTo(x2, y2);
-        }
+        const dx = x2 - x1;
+        const dy = y2 - y1;
+        const scale = (Math.max(w, h) * 3) / (Math.hypot(dx, dy) || 1);
+        const extL = d.type === 'extended' || d.extendLeft;
+        const extR = d.type === 'ray' || d.type === 'extended' || d.extendRight;
+        const sx = extL ? x1 - dx * scale : x1;
+        const sy = extL ? y1 - dy * scale : y1;
+        const ex = extR ? x1 + dx * scale : x2;
+        const ey = extR ? y1 + dy * scale : y2;
+        ctx.moveTo(sx, sy);
+        ctx.lineTo(ex, ey);
         ctx.stroke();
         ctx.setLineDash([]);
 
-        ctx.fillStyle = d.color;
-        ctx.beginPath();
-        ctx.arc(x1, y1, 3, 0, Math.PI * 2);
-        ctx.arc(x2, y2, 3, 0, Math.PI * 2);
-        ctx.fill();
+        const ang = Math.atan2(y2 - y1, x2 - x1);
+        drawEndMarker(ctx, d.startMarker, x1, y1, ang + Math.PI, d.color);
+        drawEndMarker(
+          ctx,
+          d.type === 'arrow' ? d.endMarker ?? 'arrow' : d.endMarker,
+          x2,
+          y2,
+          ang,
+          d.color
+        );
 
-        if (d.type === 'arrow') {
-          const angle = Math.atan2(y2 - y1, x2 - x1);
-          const headLen = 11;
+        if (d.type === 'trendangle') {
+          const deg = Math.round((-ang * 180) / Math.PI);
+          ctx.strokeStyle = hexToRgba(d.color, 0.45);
+          ctx.setLineDash([3, 3]);
           ctx.beginPath();
-          ctx.moveTo(x2, y2);
-          ctx.lineTo(
-            x2 - headLen * Math.cos(angle - Math.PI / 6),
-            y2 - headLen * Math.sin(angle - Math.PI / 6)
-          );
-          ctx.lineTo(
-            x2 - headLen * Math.cos(angle + Math.PI / 6),
-            y2 - headLen * Math.sin(angle + Math.PI / 6)
-          );
-          ctx.closePath();
-          ctx.fill();
+          ctx.moveTo(x1, y1);
+          ctx.lineTo(x1 + 48, y1);
+          ctx.stroke();
+          ctx.setLineDash([]);
+          drawBadge(x1 + 36, y1 - 8, `${deg}°`, d.color);
         }
 
-        if (d.type === 'infoline') {
+        if (d.type === 'infoline' && d.showStats !== false) {
           const diff = d.p2.price - d.p1.price;
           const pct = d.p1.price ? (diff / d.p1.price) * 100 : 0;
           const bars = countBarsBetween(d.p1.time, d.p2.time);
-          const deg = Math.round((-Math.atan2(y2 - y1, x2 - x1) * 180) / Math.PI);
+          const deg = Math.round((-ang * 180) / Math.PI);
           const txt = `${diff >= 0 ? '+' : ''}${diff.toFixed(prec)} (${
             pct >= 0 ? '+' : ''
           }${pct.toFixed(2)}%) · ${bars} bars · ${deg}°`;
           drawBadge((x1 + x2) / 2 - 40, (y1 + y2) / 2 - 6, txt, '#1e2534');
         }
-      } else if (d.type === 'channel') {
+      } else if (d.type === 'regression') {
+        const tMin = Math.min(d.p1.time, d.p2.time);
+        const tMax = Math.max(d.p1.time, d.p2.time);
+        const sub = candles.filter((c) => c.time >= tMin && c.time <= tMax);
+        const x1 = timeToX(tMin);
+        const x2 = timeToX(tMax);
+        if (sub.length >= 2 && x1 !== null && x2 !== null) {
+          const n = sub.length;
+          let sx = 0, sy = 0, sxx = 0, sxy = 0;
+          sub.forEach((c, i) => {
+            sx += i;
+            sy += c.close;
+            sxx += i * i;
+            sxy += i * c.close;
+          });
+          const slope = (n * sxy - sx * sy) / (n * sxx - sx * sx || 1);
+          const intercept = (sy - slope * sx) / n;
+          let err = 0;
+          sub.forEach((c, i) => {
+            const pred = slope * i + intercept;
+            err += (c.close - pred) ** 2;
+          });
+          const std = Math.sqrt(err / n) * 2;
+          const pStart = intercept;
+          const pEnd = slope * (n - 1) + intercept;
+          const ym1 = priceToY(pStart);
+          const ym2 = priceToY(pEnd);
+          const yu1 = priceToY(pStart + std);
+          const yu2 = priceToY(pEnd + std);
+          const yl1 = priceToY(pStart - std);
+          const yl2 = priceToY(pEnd - std);
+          if (ym1 !== null && ym2 !== null && yu1 !== null && yu2 !== null && yl1 !== null && yl2 !== null) {
+            ctx.fillStyle = hexToRgba(d.fillColor ?? d.color, fillAlpha);
+            ctx.beginPath();
+            ctx.moveTo(x1, yu1);
+            ctx.lineTo(x2, yu2);
+            ctx.lineTo(x2, yl2);
+            ctx.lineTo(x1, yl1);
+            ctx.closePath();
+            ctx.fill();
+
+            ctx.strokeStyle = d.color;
+            ctx.setLineDash([4, 3]);
+            ctx.beginPath();
+            ctx.moveTo(x1, ym1);
+            ctx.lineTo(x2, ym2);
+            ctx.stroke();
+
+            ctx.setLineDash(getDashArray(d.lineStyle, 'solid'));
+            ctx.beginPath();
+            ctx.moveTo(x1, yu1);
+            ctx.lineTo(x2, yu2);
+            ctx.moveTo(x1, yl1);
+            ctx.lineTo(x2, yl2);
+            ctx.stroke();
+          }
+        }
+      } else if (
+        d.type === 'channel' ||
+        d.type === 'flatchannel' ||
+        d.type === 'disjoint' ||
+        d.type === 'fibchannel'
+      ) {
         const x1 = timeToX(d.p1.time);
         const y1 = priceToY(d.p1.price);
         const x2 = timeToX(d.p2.time);
@@ -1080,15 +1452,18 @@ export const DrawingOverlayCanvas: React.FC<DrawingOverlayCanvasProps> = ({
           return;
         }
         const dx = x2 - x1;
-        const dy = y2 - y1;
-        const offsetY = y3 - (y1 + ((x3 - x1) / (dx || 1)) * dy);
-        const py1 = y1 + offsetY;
-        const py2 = y2 + offsetY;
+        const dy = d.type === 'flatchannel' ? 0 : y2 - y1;
+        const effY2 = d.type === 'flatchannel' ? y1 : y2;
+        const py1 =
+          d.type === 'disjoint'
+            ? y3
+            : y1 + (y3 - (y1 + ((x3 - x1) / (dx || 1)) * dy));
+        const py2 = d.type === 'disjoint' ? y3 - (y2 - y1) : effY2 + (py1 - y1);
 
-        ctx.fillStyle = hexToRgba(d.color, 0.12);
+        ctx.fillStyle = hexToRgba(d.fillColor ?? d.color, fillAlpha);
         ctx.beginPath();
         ctx.moveTo(x1, y1);
-        ctx.lineTo(x2, y2);
+        ctx.lineTo(x2, effY2);
         ctx.lineTo(x2, py2);
         ctx.lineTo(x1, py1);
         ctx.closePath();
@@ -1098,7 +1473,7 @@ export const DrawingOverlayCanvas: React.FC<DrawingOverlayCanvasProps> = ({
         ctx.setLineDash(getDashArray(d.lineStyle, 'solid'));
         ctx.beginPath();
         ctx.moveTo(x1, y1);
-        ctx.lineTo(x2, y2);
+        ctx.lineTo(x2, effY2);
         ctx.moveTo(x1, py1);
         ctx.lineTo(x2, py2);
         ctx.stroke();
@@ -1106,7 +1481,7 @@ export const DrawingOverlayCanvas: React.FC<DrawingOverlayCanvasProps> = ({
         ctx.setLineDash([4, 4]);
         ctx.beginPath();
         ctx.moveTo(x1, (y1 + py1) / 2);
-        ctx.lineTo(x2, (y2 + py2) / 2);
+        ctx.lineTo(x2, (effY2 + py2) / 2);
         ctx.stroke();
       } else if (d.type === 'triangle') {
         const x1 = timeToX(d.p1.time);
@@ -1123,17 +1498,21 @@ export const DrawingOverlayCanvas: React.FC<DrawingOverlayCanvasProps> = ({
           ctx.restore();
           return;
         }
-        ctx.fillStyle = hexToRgba(d.color, 0.14);
-        ctx.strokeStyle = d.color;
-        ctx.setLineDash(getDashArray(d.lineStyle, 'solid'));
+        ctx.fillStyle = hexToRgba(d.fillColor ?? d.color, fillAlpha);
+        ctx.strokeStyle = d.borderColor ?? d.color;
+        ctx.setLineDash(getDashArray(d.borderStyle ?? d.lineStyle, 'solid'));
         ctx.beginPath();
         ctx.moveTo(x1, y1);
         ctx.lineTo(x2, y2);
         ctx.lineTo(x3, y3);
         ctx.closePath();
-        ctx.fill();
-        ctx.stroke();
-      } else if (d.type === 'pitchfork') {
+        if (d.fillVisible !== false) ctx.fill();
+        if (d.borderVisible !== false) ctx.stroke();
+      } else if (
+        d.type === 'pitchfork' ||
+        d.type === 'andrews' ||
+        d.type === 'cdpitchfork'
+      ) {
         const x1 = timeToX(d.p1.time);
         const y1 = priceToY(d.p1.price);
         const x2 = timeToX(d.p2.time);
@@ -1148,17 +1527,19 @@ export const DrawingOverlayCanvas: React.FC<DrawingOverlayCanvasProps> = ({
           ctx.restore();
           return;
         }
+        const ax = d.type === 'cdpitchfork' ? (x1 + x2) / 2 : x1;
+        const ay = d.type === 'cdpitchfork' ? (y1 + y2) / 2 : y1;
         const mx = (x2 + x3) / 2;
         const my = (y2 + y3) / 2;
-        const dx = mx - x1;
-        const dy = my - y1;
+        const dx = mx - ax;
+        const dy = my - ay;
         const scale = (Math.max(w, h) * 2.5) / (Math.hypot(dx, dy) || 1);
 
         ctx.strokeStyle = d.color;
         ctx.setLineDash(getDashArray(d.lineStyle, 'solid'));
         ctx.beginPath();
-        ctx.moveTo(x1, y1);
-        ctx.lineTo(x1 + dx * scale, y1 + dy * scale);
+        ctx.moveTo(ax, ay);
+        ctx.lineTo(ax + dx * scale, ay + dy * scale);
         ctx.moveTo(x2, y2);
         ctx.lineTo(x3, y3);
         ctx.moveTo(x2, y2);
@@ -1175,8 +1556,8 @@ export const DrawingOverlayCanvas: React.FC<DrawingOverlayCanvasProps> = ({
           ctx.restore();
           return;
         }
-        const leftX = Math.min(x1, x2);
-        const rightX = Math.max(x1, x2, leftX + 120);
+        const leftX = d.extendLeft ? plotLeft : Math.min(x1, x2);
+        const rightX = d.extendRight ? plotRight : Math.max(x1, x2, leftX + 120);
         const diff = d.p2.price - d.p1.price;
 
         const fibColors = [
@@ -1202,7 +1583,7 @@ export const DrawingOverlayCanvas: React.FC<DrawingOverlayCanvasProps> = ({
           const ly = priceToY(price);
           if (ly === null) return;
           const col = fibColors[idx % fibColors.length];
-          if (idx > 0) {
+          if (idx > 0 && d.fillVisible !== false) {
             const prevPrice = d.p2.price - diff * FIB_LEVELS[idx - 1];
             const prevY = priceToY(prevPrice);
             if (prevY !== null) {
@@ -1215,8 +1596,10 @@ export const DrawingOverlayCanvas: React.FC<DrawingOverlayCanvasProps> = ({
           ctx.moveTo(leftX, ly);
           ctx.lineTo(rightX, ly);
           ctx.stroke();
-          ctx.fillStyle = col;
-          ctx.fillText(`${lvl.toFixed(3)} (${price.toFixed(prec)})`, leftX + 4, ly - 3);
+          if (d.showPriceLabels !== false) {
+            ctx.fillStyle = col;
+            ctx.fillText(`${lvl.toFixed(3)} (${price.toFixed(prec)})`, leftX + 4, ly - 3);
+          }
         });
       } else if (d.type === 'fibext') {
         const x1 = timeToX(d.p1.time);
@@ -1244,7 +1627,7 @@ export const DrawingOverlayCanvas: React.FC<DrawingOverlayCanvasProps> = ({
 
         const impulse = d.p2.price - d.p1.price;
         const leftX = x3;
-        const rightX = Math.max(x3 + 160, w * 0.88);
+        const rightX = d.extendRight ? plotRight : Math.max(x3 + 160, w * 0.88);
         FIB_EXT_LEVELS.forEach((lvl) => {
           const price = d.p3.price + impulse * lvl;
           const ly = priceToY(price);
@@ -1254,10 +1637,98 @@ export const DrawingOverlayCanvas: React.FC<DrawingOverlayCanvasProps> = ({
           ctx.moveTo(leftX, ly);
           ctx.lineTo(rightX, ly);
           ctx.stroke();
-          ctx.fillStyle = d.color;
-          ctx.fillText(`${lvl.toFixed(3)} (${price.toFixed(prec)})`, leftX + 4, ly - 3);
+          if (d.showPriceLabels !== false) {
+            ctx.fillStyle = d.color;
+            ctx.fillText(`${lvl.toFixed(3)} (${price.toFixed(prec)})`, leftX + 4, ly - 3);
+          }
         });
-      } else if (d.type === 'rect' || d.type === 'range') {
+      } else if (
+        d.type === 'fibtime' ||
+        d.type === 'cycleline' ||
+        d.type === 'cycleband'
+      ) {
+        const x1 = timeToX(d.p1.time);
+        const x2 = timeToX(d.p2.time);
+        if (x1 === null || x2 === null) {
+          ctx.restore();
+          return;
+        }
+        const unit = Math.max(8, Math.abs(x2 - x1));
+        const mults =
+          d.type === 'fibtime'
+            ? [0, 1, 2, 3, 5, 8, 13, 21]
+            : [0, 1, 2, 3, 4, 5, 6, 7, 8];
+        ctx.strokeStyle = d.color;
+        ctx.setLineDash(getDashArray(d.lineStyle, 'dashed'));
+        mults.forEach((m, i) => {
+          const lx = x1 + unit * m;
+          if (lx > plotRight) return;
+          if (d.type === 'cycleband' && i % 2 === 0 && i + 1 < mults.length) {
+            ctx.fillStyle = hexToRgba(d.fillColor ?? d.color, fillAlpha);
+            ctx.fillRect(lx, 0, unit, h);
+          }
+          ctx.beginPath();
+          ctx.moveTo(lx, 0);
+          ctx.lineTo(lx, h);
+          ctx.stroke();
+          ctx.fillStyle = d.color;
+          ctx.fillText(String(m), lx + 3, 24);
+        });
+      } else if (
+        d.type === 'fibfan' ||
+        d.type === 'fibspeed' ||
+        d.type === 'gannfan'
+      ) {
+        const x1 = timeToX(d.p1.time);
+        const y1 = priceToY(d.p1.price);
+        const x2 = timeToX(d.p2.time);
+        const y2 = priceToY(d.p2.price);
+        if (x1 === null || y1 === null || x2 === null || y2 === null) {
+          ctx.restore();
+          return;
+        }
+        const ratios =
+          d.type === 'gannfan'
+            ? [0.125, 0.25, 0.333, 0.5, 1, 2, 3, 4]
+            : [0.236, 0.382, 0.5, 0.618, 0.786, 1];
+        const dx = x2 - x1 || 1;
+        const dy = y2 - y1;
+        ctx.strokeStyle = d.color;
+        ctx.setLineDash(getDashArray(d.lineStyle, 'solid'));
+        ratios.forEach((r) => {
+          const tx = x1 + dx * 3;
+          const ty = y1 + dy * r * 3;
+          ctx.beginPath();
+          ctx.moveTo(x1, y1);
+          ctx.lineTo(tx, ty);
+          ctx.stroke();
+        });
+      } else if (d.type === 'fibarc' || d.type === 'fibspiral') {
+        const x1 = timeToX(d.p1.time);
+        const y1 = priceToY(d.p1.price);
+        const x2 = timeToX(d.p2.time);
+        const y2 = priceToY(d.p2.price);
+        if (x1 === null || y1 === null || x2 === null || y2 === null) {
+          ctx.restore();
+          return;
+        }
+        const radius = Math.max(12, Math.hypot(x2 - x1, y2 - y1));
+        ctx.strokeStyle = d.color;
+        ctx.setLineDash(getDashArray(d.lineStyle, 'solid'));
+        [0.382, 0.5, 0.618, 1].forEach((r) => {
+          ctx.beginPath();
+          ctx.arc(x1, y1, radius * r, 0, d.type === 'fibspiral' ? Math.PI * 1.65 : Math.PI * 2);
+          ctx.stroke();
+        });
+      } else if (
+        d.type === 'rect' ||
+        d.type === 'rect90' ||
+        d.type === 'range' ||
+        d.type === 'pricerange' ||
+        d.type === 'daterange' ||
+        d.type === 'gannbox' ||
+        d.type === 'gannsquare'
+      ) {
         const x1 = timeToX(d.p1.time);
         const y1 = priceToY(d.p1.price);
         const x2 = timeToX(d.p2.time);
@@ -1268,24 +1739,65 @@ export const DrawingOverlayCanvas: React.FC<DrawingOverlayCanvasProps> = ({
         }
         const rx = Math.min(x1, x2);
         const ry = Math.min(y1, y2);
-        const rw = Math.abs(x2 - x1);
-        const rh = Math.abs(y2 - y1);
+        const rw = Math.max(8, Math.abs(x2 - x1));
+        const rh = Math.max(8, Math.abs(y2 - y1));
 
-        const isRange = d.type === 'range';
-        ctx.fillStyle = hexToRgba(d.color, isRange ? 0.16 : 0.14);
-        ctx.strokeStyle = d.color;
-        ctx.setLineDash(getDashArray(d.lineStyle, 'solid'));
-        ctx.fillRect(rx, ry, rw, rh);
-        ctx.strokeRect(rx, ry, rw, rh);
+        const isRange =
+          d.type === 'range' || d.type === 'pricerange' || d.type === 'daterange';
+        if (d.fillVisible !== false) {
+          ctx.fillStyle = hexToRgba(d.fillColor ?? d.color, fillAlpha);
+          ctx.fillRect(rx, ry, rw, rh);
+        }
+        if (d.borderVisible !== false) {
+          ctx.strokeStyle = d.borderColor ?? d.color;
+          ctx.lineWidth = d.borderWidth ?? d.lineWidth ?? 1.5;
+          ctx.setLineDash(getDashArray(d.borderStyle ?? d.lineStyle, 'solid'));
+          ctx.strokeRect(rx, ry, rw, rh);
+        }
 
-        if (isRange) {
+        if (d.type === 'gannbox' || d.type === 'gannsquare') {
+          ctx.strokeStyle = hexToRgba(d.color, 0.6);
+          ctx.setLineDash([2, 2]);
+          ctx.beginPath();
+          [0.25, 0.5, 0.75].forEach((frac) => {
+            ctx.moveTo(rx + rw * frac, ry);
+            ctx.lineTo(rx + rw * frac, ry + rh);
+            ctx.moveTo(rx, ry + rh * frac);
+            ctx.lineTo(rx + rw, ry + rh * frac);
+          });
+          ctx.moveTo(rx, ry);
+          ctx.lineTo(rx + rw, ry + rh);
+          ctx.moveTo(rx + rw, ry);
+          ctx.lineTo(rx, ry + rh);
+          ctx.stroke();
+        }
+
+        if (isRange && d.showStats !== false) {
           const diff = d.p2.price - d.p1.price;
           const pct = d.p1.price ? (diff / d.p1.price) * 100 : 0;
           const bars = countBarsBetween(d.p1.time, d.p2.time);
-          const lbl = `${diff >= 0 ? '+' : ''}${diff.toFixed(prec)} (${
-            pct >= 0 ? '+' : ''
-          }${pct.toFixed(2)}%) · ${bars} bars`;
-          drawBadge(rx + rw / 2 - 60, ry + rh + 20, lbl, d.color);
+          const lbl =
+            d.type === 'daterange'
+              ? `${bars} bars`
+              : d.type === 'pricerange'
+              ? `${diff >= 0 ? '+' : ''}${diff.toFixed(prec)} (${pct >= 0 ? '+' : ''}${pct.toFixed(2)}%)`
+              : `${diff >= 0 ? '+' : ''}${diff.toFixed(prec)} (${pct >= 0 ? '+' : ''}${pct.toFixed(2)}%) · ${bars} bars`;
+          drawBadge(rx + rw / 2 - 50, ry + rh + 20, lbl, d.color);
+        }
+      } else if (d.type === 'gannswing') {
+        const x1 = timeToX(d.p1.time);
+        const y1 = priceToY(d.p1.price);
+        const x2 = timeToX(d.p2.time);
+        const y2 = priceToY(d.p2.price);
+        if (x1 !== null && y1 !== null && x2 !== null && y2 !== null) {
+          ctx.strokeStyle = d.color;
+          ctx.lineWidth = d.lineWidth ?? 2;
+          ctx.beginPath();
+          ctx.moveTo(x1, y1);
+          ctx.lineTo((x1 + x2) / 2, y1);
+          ctx.lineTo((x1 + x2) / 2, y2);
+          ctx.lineTo(x2, y2);
+          ctx.stroke();
         }
       } else if (d.type === 'ellipse') {
         const x1 = timeToX(d.p1.time);
@@ -1300,14 +1812,14 @@ export const DrawingOverlayCanvas: React.FC<DrawingOverlayCanvasProps> = ({
         const cy = (y1 + y2) / 2;
         const rx = Math.max(4, Math.abs(x2 - x1) / 2);
         const ry = Math.max(4, Math.abs(y2 - y1) / 2);
-        ctx.fillStyle = hexToRgba(d.color, 0.14);
-        ctx.strokeStyle = d.color;
-        ctx.setLineDash(getDashArray(d.lineStyle, 'solid'));
+        ctx.fillStyle = hexToRgba(d.fillColor ?? d.color, fillAlpha);
+        ctx.strokeStyle = d.borderColor ?? d.color;
+        ctx.setLineDash(getDashArray(d.borderStyle ?? d.lineStyle, 'solid'));
         ctx.beginPath();
         ctx.ellipse(cx, cy, rx, ry, 0, 0, Math.PI * 2);
-        ctx.fill();
-        ctx.stroke();
-      } else if (d.type === 'brush' || d.type === 'highlighter' || d.type === 'path') {
+        if (d.fillVisible !== false) ctx.fill();
+        if (d.borderVisible !== false) ctx.stroke();
+      } else if ('points' in d) {
         if (d.points.length < 2) {
           ctx.restore();
           return;
@@ -1324,10 +1836,12 @@ export const DrawingOverlayCanvas: React.FC<DrawingOverlayCanvasProps> = ({
         ctx.lineCap = 'round';
         ctx.beginPath();
         let started = false;
+        const coords: { x: number; y: number }[] = [];
         for (const pt of d.points) {
           const px = timeToX(pt.time);
           const py = priceToY(pt.price);
           if (px === null || py === null) continue;
+          coords.push({ x: px, y: py });
           if (!started) {
             ctx.moveTo(px, py);
             started = true;
@@ -1336,10 +1850,34 @@ export const DrawingOverlayCanvas: React.FC<DrawingOverlayCanvasProps> = ({
           }
         }
         ctx.stroke();
-      } else if (d.type === 'text' || d.type === 'callout') {
+
+        // Pattern wave vertex labels
+        if (
+          d.type === 'elliott_impulse' ||
+          d.type === 'elliott_corr' ||
+          d.type === 'headshoulders'
+        ) {
+          const labels =
+            d.type === 'elliott_impulse'
+              ? ['0', '1', '2', '3', '4', '5']
+              : d.type === 'elliott_corr'
+              ? ['0', 'A', 'B', 'C']
+              : ['LS', 'N1', 'H', 'N2', 'RS'];
+          coords.forEach((c, idx) => {
+            const lbl = labels[idx] ?? String(idx);
+            drawBadge(c.x - 8, c.y - 4, lbl, d.color);
+          });
+        }
+      } else if (d.type === 'text' || d.type === 'callout' || d.type === 'emoji') {
         const x1 = timeToX(d.p1.time);
         const y1 = priceToY(d.p1.price);
         if (x1 === null || y1 === null) {
+          ctx.restore();
+          return;
+        }
+        if (d.type === 'emoji') {
+          ctx.font = `${Math.max(18, d.fontSize ?? 22)}px sans-serif`;
+          ctx.fillText(d.text, x1 - 10, y1 + 8);
           ctx.restore();
           return;
         }
@@ -1374,35 +1912,41 @@ export const DrawingOverlayCanvas: React.FC<DrawingOverlayCanvasProps> = ({
 
         const tpTop = Math.min(yEntry, yTp);
         const tpH = Math.abs(yTp - yEntry);
-        ctx.fillStyle = `${upColor}33`;
+        ctx.fillStyle = `${chartSettings.upColor}33`;
         ctx.fillRect(rx, tpTop, rw, tpH);
-        ctx.strokeStyle = upColor;
+        ctx.strokeStyle = chartSettings.upColor;
         ctx.strokeRect(rx, tpTop, rw, tpH);
 
         const slTop = Math.min(yEntry, ySl);
         const slH = Math.abs(ySl - yEntry);
-        ctx.fillStyle = `${downColor}33`;
+        ctx.fillStyle = `${chartSettings.downColor}33`;
         ctx.fillRect(rx, slTop, rw, slH);
-        ctx.strokeStyle = downColor;
+        ctx.strokeStyle = chartSettings.downColor;
         ctx.strokeRect(rx, slTop, rw, slH);
 
-        const reward = Math.abs(d.tpPrice - d.entry.price);
-        const risk = Math.abs(d.entry.price - d.slPrice) || 0.0001;
-        const rr = reward / risk;
-        const tpPct = d.entry.price ? (reward / d.entry.price) * 100 : 0;
-        const slPct = d.entry.price ? (risk / d.entry.price) * 100 : 0;
-        const label = `${d.type === 'long' ? 'LONG' : 'SHORT'} · R:R ${rr.toFixed(
-          2
-        )} · +${tpPct.toFixed(2)}% / -${slPct.toFixed(2)}%`;
-        drawBadge(rx, tpTop - 4, label, d.type === 'long' ? upColor : downColor);
+        if (d.showStats !== false) {
+          const reward = Math.abs(d.tpPrice - d.entry.price);
+          const risk = Math.abs(d.entry.price - d.slPrice) || 0.0001;
+          const rr = reward / risk;
+          const tpPct = d.entry.price ? (reward / d.entry.price) * 100 : 0;
+          const slPct = d.entry.price ? (risk / d.entry.price) * 100 : 0;
+          const label = `${d.type === 'long' ? 'LONG' : 'SHORT'} · R:R ${rr.toFixed(
+            2
+          )} · +${tpPct.toFixed(2)}% / -${slPct.toFixed(2)}%`;
+          drawBadge(
+            rx,
+            tpTop - 4,
+            label,
+            d.type === 'long' ? chartSettings.upColor : chartSettings.downColor
+          );
+        }
       }
 
-      // Draw crisp anchor handles if selected
       if (isSelected) {
         const handles = getDrawingHandles(d, plotLeft, plotRight, h);
         ctx.setLineDash([]);
         for (const hd of handles) {
-          ctx.fillStyle = '#ffffff';
+          ctx.fillStyle = d.locked ? '#f59e0b' : '#ffffff';
           ctx.strokeStyle = '#2962ff';
           ctx.lineWidth = 2;
           ctx.beginPath();
@@ -1414,7 +1958,15 @@ export const DrawingOverlayCanvas: React.FC<DrawingOverlayCanvasProps> = ({
 
       ctx.restore();
     },
-    [candles, timeToX, priceToY, countBarsBetween, upColor, downColor, getDrawingHandles]
+    [
+      candles,
+      timeToX,
+      priceToY,
+      countBarsBetween,
+      chartSettings.upColor,
+      chartSettings.downColor,
+      getDrawingHandles,
+    ]
   );
 
   // Redraw canvas loop
@@ -1433,10 +1985,10 @@ export const DrawingOverlayCanvas: React.FC<DrawingOverlayCanvasProps> = ({
     ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
     ctx.clearRect(0, 0, w, h);
 
-    const scaleWidth = chart ? chart.priceScale(scalePosition).width() : 64;
-    const plotLeft = scalePosition === 'left' ? Math.max(0, scaleWidth) : 0;
+    const scaleWidth = chart ? chart.priceScale(chartSettings.scalePosition).width() : 64;
+    const plotLeft = chartSettings.scalePosition === 'left' ? Math.max(0, scaleWidth) : 0;
     const plotRight =
-      scalePosition === 'right'
+      chartSettings.scalePosition === 'right'
         ? Math.max(plotLeft + 40, w - Math.max(0, scaleWidth))
         : w;
 
@@ -1449,15 +2001,12 @@ export const DrawingOverlayCanvas: React.FC<DrawingOverlayCanvasProps> = ({
       { x: plotLeft, y: 0, w: Math.min(290, (plotRight - plotLeft) * 0.65), h: 62 },
     ];
 
-    // 0. Session breaks (00:00 UTC lines)
     drawSessionBreaks(ctx, plotLeft, plotRight, h);
-
-    // 1. Asian Session indicator shading & rays
     drawAsianSessions(ctx, plotLeft, plotRight, h, placedLabels);
+    drawAlertsPositionsEvents(ctx, plotLeft, plotRight, h);
 
-    // 2. User persistent drawings
     if (!drawingsHidden) {
-      for (const d of drawings) {
+      for (const d of visibleDrawings) {
         drawSingle(
           ctx,
           d,
@@ -1470,36 +2019,21 @@ export const DrawingOverlayCanvas: React.FC<DrawingOverlayCanvasProps> = ({
       }
     }
 
-    // 3. Live preview draft
+    // Live preview draft
     if (draftPoints.length > 0 && cursorPoint) {
       const p1 = draftPoints[0];
       const p2 = draftPoints[1] ?? cursorPoint;
-      if (
-        drawingTool === 'trendline' ||
-        drawingTool === 'ray' ||
-        drawingTool === 'extended' ||
-        drawingTool === 'infoline' ||
-        drawingTool === 'fib' ||
-        drawingTool === 'rect' ||
-        drawingTool === 'ellipse' ||
-        drawingTool === 'arrow' ||
-        drawingTool === 'range'
-      ) {
+      if (isTwoPointTool(drawingTool)) {
         drawSingle(
           ctx,
-          { id: 'draft', type: drawingTool, p1, p2: cursorPoint, color: '#2962ff' },
+          { id: 'draft', type: drawingTool as any, p1, p2: cursorPoint, color: '#2962ff' },
           plotLeft,
           plotRight,
           h,
           placedLabels,
           false
         );
-      } else if (
-        drawingTool === 'channel' ||
-        drawingTool === 'fibext' ||
-        drawingTool === 'triangle' ||
-        drawingTool === 'pitchfork'
-      ) {
+      } else if (isThreePointTool(drawingTool)) {
         if (draftPoints.length === 1) {
           drawSingle(
             ctx,
@@ -1515,7 +2049,7 @@ export const DrawingOverlayCanvas: React.FC<DrawingOverlayCanvasProps> = ({
             ctx,
             {
               id: 'draft',
-              type: drawingTool,
+              type: drawingTool as any,
               p1,
               p2,
               p3: cursorPoint,
@@ -1553,14 +2087,14 @@ export const DrawingOverlayCanvas: React.FC<DrawingOverlayCanvasProps> = ({
           placedLabels,
           false
         );
-      } else if (drawingTool === 'path') {
+      } else if (isPolyTool(drawingTool)) {
         drawSingle(
           ctx,
           {
             id: 'draft',
-            type: 'path',
+            type: drawingTool as any,
             points: [...draftPoints, cursorPoint],
-            color: '#3b82f6',
+            color: drawingTool === 'path' ? '#3b82f6' : '#f59e0b',
           },
           plotLeft,
           plotRight,
@@ -1619,10 +2153,11 @@ export const DrawingOverlayCanvas: React.FC<DrawingOverlayCanvasProps> = ({
     ctx.restore();
   }, [
     chart,
-    scalePosition,
+    chartSettings.scalePosition,
     drawSessionBreaks,
     drawAsianSessions,
-    drawings,
+    drawAlertsPositionsEvents,
+    visibleDrawings,
     drawingsHidden,
     selectedDrawingId,
     draftPoints,
@@ -1651,20 +2186,20 @@ export const DrawingOverlayCanvas: React.FC<DrawingOverlayCanvasProps> = ({
     };
   }, [chart, redraw]);
 
-  // Capture-phase selection & drag-resize for existing drawings when cursor is Crosshair or Dot
+  // Capture-phase selection, flexible drag-move/resize (unless locked), and right-click context menu
   useEffect(() => {
-    const isSelectMode = drawingTool === 'crosshair' || drawingTool === 'dot';
+    const selectMode = isSelectionTool(drawingTool);
     const hostEl = canvasRef.current?.parentElement?.parentElement;
-    if (!isSelectMode || !hostEl || drawingsHidden) return;
+    if (!selectMode || !hostEl || drawingsHidden) return;
 
     const getPlotBounds = () => {
       const canvas = canvasRef.current;
       if (!canvas) return null;
       const rect = canvas.getBoundingClientRect();
-      const scaleWidth = chart ? chart.priceScale(scalePosition).width() : 64;
-      const plotLeft = scalePosition === 'left' ? Math.max(0, scaleWidth) : 0;
+      const scaleWidth = chart ? chart.priceScale(chartSettings.scalePosition).width() : 64;
+      const plotLeft = chartSettings.scalePosition === 'left' ? Math.max(0, scaleWidth) : 0;
       const plotRight =
-        scalePosition === 'right'
+        chartSettings.scalePosition === 'right'
           ? Math.max(plotLeft + 40, rect.width - Math.max(0, scaleWidth))
           : rect.width;
       return { rect, plotLeft, plotRight, h: rect.height };
@@ -1674,6 +2209,7 @@ export const DrawingOverlayCanvas: React.FC<DrawingOverlayCanvasProps> = ({
       if (e.button !== 0) return;
       const target = e.target as HTMLElement | null;
       if (target?.closest('.gebeya-drawing-ui')) return;
+      setContextMenu(null);
 
       const bounds = getPlotBounds();
       if (!bounds) return;
@@ -1681,8 +2217,7 @@ export const DrawingOverlayCanvas: React.FC<DrawingOverlayCanvasProps> = ({
       const y = e.clientY - bounds.rect.top;
       if (x < bounds.plotLeft || x > bounds.plotRight || y < 0 || y > bounds.h) return;
 
-      // 1. Check handles of currently selected drawing first
-      if (selectedDrawing && !drawingsLocked) {
+      if (selectedDrawing && !drawingsLocked && !selectedDrawing.locked) {
         const handles = getDrawingHandles(
           selectedDrawing,
           bounds.plotLeft,
@@ -1707,14 +2242,13 @@ export const DrawingOverlayCanvas: React.FC<DrawingOverlayCanvasProps> = ({
         }
       }
 
-      // 2. Hit test any drawing body
       const hitId = hitTestDrawing(x, y);
       if (hitId) {
         setSelectedDrawingId(hitId);
-        if (!drawingsLocked) {
-          const hitObj = drawings.find((d) => d.id === hitId);
+        const hitObj = visibleDrawings.find((d) => d.id === hitId);
+        if (hitObj && !drawingsLocked && !hitObj.locked) {
           const pt = xyToPoint(x, y, false);
-          if (hitObj && pt) {
+          if (pt) {
             e.stopPropagation();
             e.preventDefault();
             dragRef.current = {
@@ -1727,6 +2261,25 @@ export const DrawingOverlayCanvas: React.FC<DrawingOverlayCanvasProps> = ({
         }
       } else {
         setSelectedDrawingId(null);
+      }
+    };
+
+    const onContextMenu = (e: MouseEvent) => {
+      const target = e.target as HTMLElement | null;
+      if (target?.closest('.gebeya-drawing-ui')) return;
+      const bounds = getPlotBounds();
+      if (!bounds) return;
+      const x = e.clientX - bounds.rect.left;
+      const y = e.clientY - bounds.rect.top;
+      const hitId = hitTestDrawing(x, y);
+      if (hitId) {
+        const hitObj = visibleDrawings.find((d) => d.id === hitId);
+        if (hitObj) {
+          e.preventDefault();
+          e.stopPropagation();
+          setSelectedDrawingId(hitId);
+          setContextMenu({ x: e.clientX, y: e.clientY, drawing: hitObj });
+        }
       }
     };
 
@@ -1754,10 +2307,12 @@ export const DrawingOverlayCanvas: React.FC<DrawingOverlayCanvasProps> = ({
     };
 
     hostEl.addEventListener('pointerdown', onCapturePointerDown, true);
+    hostEl.addEventListener('contextmenu', onContextMenu, true);
     window.addEventListener('pointermove', onWindowPointerMove);
     window.addEventListener('pointerup', onWindowPointerUp);
     return () => {
       hostEl.removeEventListener('pointerdown', onCapturePointerDown, true);
+      hostEl.removeEventListener('contextmenu', onContextMenu, true);
       window.removeEventListener('pointermove', onWindowPointerMove);
       window.removeEventListener('pointerup', onWindowPointerUp);
       dragRef.current = null;
@@ -1767,16 +2322,16 @@ export const DrawingOverlayCanvas: React.FC<DrawingOverlayCanvasProps> = ({
     drawingsHidden,
     drawingsLocked,
     chart,
-    scalePosition,
+    chartSettings.scalePosition,
     selectedDrawing,
-    drawings,
+    visibleDrawings,
     getDrawingHandles,
     hitTestDrawing,
     xyToPoint,
     onUpdateDrawing,
   ]);
 
-  const isInteractive = drawingTool !== 'crosshair' && drawingTool !== 'dot';
+  const isInteractive = !isSelectionTool(drawingTool);
 
   const handlePointerDown = (e: React.PointerEvent<HTMLCanvasElement>) => {
     if (!isInteractive) return;
@@ -1801,19 +2356,32 @@ export const DrawingOverlayCanvas: React.FC<DrawingOverlayCanvasProps> = ({
       drawingTool === 'hray' ||
       drawingTool === 'vline' ||
       drawingTool === 'crossline' ||
-      drawingTool === 'pricelabel'
+      drawingTool === 'pricelabel' ||
+      drawingTool === 'pricenote' ||
+      drawingTool === 'anchored_vwap'
     ) {
       const createdId = `${drawingTool}-${Date.now()}`;
       onAddDrawing({
         id: createdId,
         type: drawingTool,
         p1: pt,
-        color: '#2962ff',
+        color: drawingTool === 'anchored_vwap' ? '#a855f7' : '#2962ff',
         lineWidth: 1.5,
-        lineStyle: drawingTool === 'hray' || drawingTool === 'pricelabel' ? 'solid' : 'dashed',
+        lineStyle:
+          drawingTool === 'hray' ||
+          drawingTool === 'pricelabel' ||
+          drawingTool === 'anchored_vwap'
+            ? 'solid'
+            : 'dashed',
+        createdInterval: timeframe,
       });
       setSelectedDrawingId(createdId);
       finishPlacement();
+      return;
+    }
+
+    if (drawingTool === 'emoji') {
+      setEmojiMenu({ x, y, p1: pt });
       return;
     }
 
@@ -1841,46 +2409,57 @@ export const DrawingOverlayCanvas: React.FC<DrawingOverlayCanvasProps> = ({
       return;
     }
 
-    if (drawingTool === 'path') {
-      setDraftPoints((prev) => [...prev, pt]);
+    if (isPolyTool(drawingTool)) {
+      const maxPts =
+        drawingTool === 'elliott_impulse'
+          ? 6
+          : drawingTool === 'elliott_corr'
+          ? 4
+          : drawingTool === 'headshoulders'
+          ? 5
+          : 999;
+      const next = [...draftPoints, pt];
+      if (next.length >= maxPts) {
+        const createdId = `${drawingTool}-${Date.now()}`;
+        onAddDrawing({
+          id: createdId,
+          type: drawingTool as 'path' | 'headshoulders' | 'elliott_impulse' | 'elliott_corr',
+          points: next,
+          color: '#f59e0b',
+          lineWidth: 1.5,
+          lineStyle: 'solid',
+          createdInterval: timeframe,
+        });
+        setDraftPoints([]);
+        setSelectedDrawingId(createdId);
+        finishPlacement();
+      } else {
+        setDraftPoints(next);
+        setCursorPoint(pt);
+      }
       return;
     }
 
-    if (
-      drawingTool === 'trendline' ||
-      drawingTool === 'ray' ||
-      drawingTool === 'extended' ||
-      drawingTool === 'infoline' ||
-      drawingTool === 'fib' ||
-      drawingTool === 'rect' ||
-      drawingTool === 'ellipse' ||
-      drawingTool === 'arrow' ||
-      drawingTool === 'range'
-    ) {
+    if (isTwoPointTool(drawingTool)) {
       if (draftPoints.length === 0) {
         setDraftPoints([pt]);
         setCursorPoint(pt);
       } else {
-        const defaultColors: Record<string, string> = {
-          trendline: '#f59e0b',
-          ray: '#f59e0b',
-          extended: '#f59e0b',
-          infoline: '#3b82f6',
-          fib: '#3b82f6',
-          rect: '#f59e0b',
-          ellipse: '#06b6d4',
-          arrow: '#22c55e',
-          range: '#2962ff',
-        };
         const createdId = `${drawingTool}-${Date.now()}`;
         onAddDrawing({
           id: createdId,
-          type: drawingTool,
+          type: drawingTool as any,
           p1: draftPoints[0],
           p2: pt,
-          color: defaultColors[drawingTool] ?? '#2962ff',
+          color:
+            drawingTool === 'fib' || drawingTool === 'range'
+              ? '#2962ff'
+              : drawingTool === 'ellipse'
+              ? '#06b6d4'
+              : '#f59e0b',
           lineWidth: 1.5,
           lineStyle: 'solid',
+          createdInterval: timeframe,
         });
         setDraftPoints([]);
         setSelectedDrawingId(createdId);
@@ -1919,7 +2498,8 @@ export const DrawingOverlayCanvas: React.FC<DrawingOverlayCanvasProps> = ({
           endTime: pt.time === p1.time ? p1.time + timeframeSeconds * 12 : pt.time,
           tpPrice,
           slPrice,
-          color: isLong ? upColor : downColor,
+          color: isLong ? chartSettings.upColor : chartSettings.downColor,
+          createdInterval: timeframe,
         });
         setDraftPoints([]);
         setSelectedDrawingId(createdId);
@@ -1928,12 +2508,7 @@ export const DrawingOverlayCanvas: React.FC<DrawingOverlayCanvasProps> = ({
       return;
     }
 
-    if (
-      drawingTool === 'channel' ||
-      drawingTool === 'fibext' ||
-      drawingTool === 'triangle' ||
-      drawingTool === 'pitchfork'
-    ) {
+    if (isThreePointTool(drawingTool)) {
       if (draftPoints.length < 2) {
         setDraftPoints((prev) => [...prev, pt]);
         setCursorPoint(pt);
@@ -1941,7 +2516,7 @@ export const DrawingOverlayCanvas: React.FC<DrawingOverlayCanvasProps> = ({
         const createdId = `${drawingTool}-${Date.now()}`;
         onAddDrawing({
           id: createdId,
-          type: drawingTool,
+          type: drawingTool as any,
           p1: draftPoints[0],
           p2: draftPoints[1],
           p3: pt,
@@ -1951,6 +2526,7 @@ export const DrawingOverlayCanvas: React.FC<DrawingOverlayCanvasProps> = ({
               : '#2962ff',
           lineWidth: 1.5,
           lineStyle: 'solid',
+          createdInterval: timeframe,
         });
         setDraftPoints([]);
         setSelectedDrawingId(createdId);
@@ -1989,6 +2565,7 @@ export const DrawingOverlayCanvas: React.FC<DrawingOverlayCanvasProps> = ({
           color: drawingTool === 'highlighter' ? '#eab308' : '#f59e0b',
           lineWidth: 2,
           lineStyle: 'solid',
+          createdInterval: timeframe,
         });
         setSelectedDrawingId(createdId);
       }
@@ -2014,6 +2591,7 @@ export const DrawingOverlayCanvas: React.FC<DrawingOverlayCanvasProps> = ({
           p2: textModal.p2,
           text: textValue.trim(),
           color: '#eab308',
+          createdInterval: timeframe,
         });
         setSelectedDrawingId(createdId);
       }
@@ -2027,12 +2605,9 @@ export const DrawingOverlayCanvas: React.FC<DrawingOverlayCanvasProps> = ({
   const hintMessage =
     drawingTool === 'eraser'
       ? 'Click any drawing to erase'
-      : drawingTool === 'path'
+      : isPolyTool(drawingTool)
       ? `Click points (${draftPoints.length}) · Press Enter or Finish`
-      : drawingTool === 'channel' ||
-        drawingTool === 'fibext' ||
-        drawingTool === 'triangle' ||
-        drawingTool === 'pitchfork'
+      : isThreePointTool(drawingTool)
       ? `Point ${draftPoints.length + 1} of 3`
       : isInteractive && draftPoints.length === 1
       ? 'Click second point to place'
@@ -2046,14 +2621,15 @@ export const DrawingOverlayCanvas: React.FC<DrawingOverlayCanvasProps> = ({
         onPointerMove={handlePointerMove}
         onPointerUp={handlePointerUp}
         onDoubleClick={() => {
-          if (drawingTool === 'path' && draftPoints.length >= 2) {
+          if (isPolyTool(drawingTool) && draftPoints.length >= 2) {
             onAddDrawing({
-              id: `path-${Date.now()}`,
-              type: 'path',
+              id: `${drawingTool}-${Date.now()}`,
+              type: drawingTool as any,
               points: draftPoints,
               color: '#3b82f6',
               lineWidth: 1.5,
               lineStyle: 'solid',
+              createdInterval: timeframe,
             });
             setDraftPoints([]);
             finishPlacement();
@@ -2068,7 +2644,7 @@ export const DrawingOverlayCanvas: React.FC<DrawingOverlayCanvasProps> = ({
 
       {/* Selected Drawing Floating Properties Toolbar */}
       {selectedDrawing && !drawingsHidden && (
-        <div className="gebeya-drawing-ui pointer-events-auto absolute top-2.5 left-1/2 -translate-x-1/2 z-30 flex items-center gap-1.5 px-2 py-1 rounded-[var(--radius-md)] bg-[var(--bg-popover)]/95 backdrop-blur border border-[var(--border-subtle)] shadow-[var(--shadow-popover)]">
+        <div className="gebeya-drawing-ui pointer-events-auto absolute top-2.5 left-1/2 -translate-x-1/2 z-30 flex items-center gap-1.5 px-2 py-1 rounded-[var(--radius-md)] bg-[var(--bg-popover)]/95 backdrop-blur border border-[var(--border-subtle)] shadow-[var(--shadow-popover)] max-w-[95vw] overflow-x-auto">
           <ColorPickerPopover
             compact
             ariaLabel="Drawing color"
@@ -2079,7 +2655,6 @@ export const DrawingOverlayCanvas: React.FC<DrawingOverlayCanvasProps> = ({
 
           <div className="h-4 w-px bg-[var(--border-subtle)]" />
 
-          {/* Line width */}
           <div className="flex items-center gap-0.5">
             {[1, 2, 3, 4].map((lw) => (
               <button
@@ -2100,7 +2675,6 @@ export const DrawingOverlayCanvas: React.FC<DrawingOverlayCanvasProps> = ({
 
           <div className="h-4 w-px bg-[var(--border-subtle)]" />
 
-          {/* Line style */}
           <div className="flex items-center gap-0.5">
             {(
               [
@@ -2152,22 +2726,51 @@ export const DrawingOverlayCanvas: React.FC<DrawingOverlayCanvasProps> = ({
             </>
           )}
 
-          {!drawingsLocked && (
-            <>
-              <div className="h-4 w-px bg-[var(--border-subtle)]" />
-              <button
-                type="button"
-                title="Delete drawing"
-                aria-label="Delete selected drawing"
-                onClick={() => {
-                  onRemoveDrawing(selectedDrawing.id);
-                  setSelectedDrawingId(null);
-                }}
-                className="w-6 h-6 rounded-[var(--radius-sm)] flex items-center justify-center text-[var(--text-secondary)] hover:text-[var(--color-bear)] hover:bg-[var(--color-bear)]/15 cursor-pointer"
-              >
-                <Trash2 className="w-3.5 h-3.5" />
-              </button>
-            </>
+          <div className="h-4 w-px bg-[var(--border-subtle)]" />
+
+          <button
+            type="button"
+            title={selectedDrawing.locked ? 'Unlock this drawing' : 'Lock this drawing'}
+            aria-label="Toggle lock this drawing"
+            onClick={() =>
+              onUpdateDrawing({ ...selectedDrawing, locked: !selectedDrawing.locked })
+            }
+            className={`w-6 h-6 rounded-[var(--radius-sm)] flex items-center justify-center cursor-pointer ${
+              selectedDrawing.locked
+                ? 'bg-[var(--color-accent-soft)] text-[#f59e0b]'
+                : 'text-[var(--text-secondary)] hover:text-[var(--text-primary)] hover:bg-[var(--bg-hover)]'
+            }`}
+          >
+            {selectedDrawing.locked ? (
+              <Lock className="w-3.5 h-3.5" />
+            ) : (
+              <Unlock className="w-3.5 h-3.5" />
+            )}
+          </button>
+
+          <button
+            type="button"
+            title="Full Object Properties"
+            aria-label="Drawing properties"
+            onClick={() => setObjectModalId(selectedDrawing.id)}
+            className="w-6 h-6 rounded-[var(--radius-sm)] flex items-center justify-center text-[var(--text-secondary)] hover:text-[var(--text-primary)] hover:bg-[var(--bg-hover)] cursor-pointer"
+          >
+            <Sliders className="w-3.5 h-3.5" />
+          </button>
+
+          {!drawingsLocked && !selectedDrawing.locked && (
+            <button
+              type="button"
+              title="Delete drawing"
+              aria-label="Delete selected drawing"
+              onClick={() => {
+                onRemoveDrawing(selectedDrawing.id);
+                setSelectedDrawingId(null);
+              }}
+              className="w-6 h-6 rounded-[var(--radius-sm)] flex items-center justify-center text-[var(--text-secondary)] hover:text-[var(--color-bear)] hover:bg-[var(--color-bear)]/15 cursor-pointer"
+            >
+              <Trash2 className="w-3.5 h-3.5" />
+            </button>
           )}
 
           <button
@@ -2185,17 +2788,18 @@ export const DrawingOverlayCanvas: React.FC<DrawingOverlayCanvasProps> = ({
       {hintMessage && (
         <div className="gebeya-drawing-ui pointer-events-auto absolute bottom-8 left-1/2 -translate-x-1/2 flex items-center gap-2 px-3 py-1 rounded-[var(--radius-sm)] bg-[var(--bg-popover)] shadow-[var(--shadow-popover)] text-[11px] text-[var(--text-primary)] whitespace-nowrap">
           <span>{hintMessage}</span>
-          {drawingTool === 'path' && draftPoints.length >= 2 && (
+          {isPolyTool(drawingTool) && draftPoints.length >= 2 && (
             <button
               type="button"
               onClick={() => {
                 onAddDrawing({
-                  id: `path-${Date.now()}`,
-                  type: 'path',
+                  id: `${drawingTool}-${Date.now()}`,
+                  type: drawingTool as any,
                   points: draftPoints,
                   color: '#3b82f6',
                   lineWidth: 1.5,
                   lineStyle: 'solid',
+                  createdInterval: timeframe,
                 });
                 setDraftPoints([]);
                 finishPlacement();
@@ -2216,6 +2820,38 @@ export const DrawingOverlayCanvas: React.FC<DrawingOverlayCanvasProps> = ({
           >
             Cancel
           </button>
+        </div>
+      )}
+
+      {emojiMenu && (
+        <div
+          style={{ left: Math.max(8, Math.min(emojiMenu.x, 260)), top: Math.max(12, emojiMenu.y - 24) }}
+          className="gebeya-drawing-ui pointer-events-auto absolute z-30 flex items-center gap-1 p-1.5 rounded-[var(--radius-md)] bg-[var(--bg-popover)] border border-[var(--border-subtle)] shadow-[var(--shadow-popover)]"
+        >
+          {EMOJI_PRESETS.map((em) => (
+            <button
+              key={em}
+              type="button"
+              onClick={() => {
+                const createdId = `emoji-${Date.now()}`;
+                onAddDrawing({
+                  id: createdId,
+                  type: 'emoji',
+                  p1: emojiMenu.p1,
+                  text: em,
+                  color: '#eab308',
+                  fontSize: 22,
+                  createdInterval: timeframe,
+                });
+                setEmojiMenu(null);
+                setSelectedDrawingId(createdId);
+                finishPlacement();
+              }}
+              className="w-7 h-7 rounded hover:bg-[var(--bg-hover)] text-[16px] flex items-center justify-center cursor-pointer"
+            >
+              {em}
+            </button>
+          ))}
         </div>
       )}
 
@@ -2242,6 +2878,48 @@ export const DrawingOverlayCanvas: React.FC<DrawingOverlayCanvasProps> = ({
             {editingTextId ? 'Save' : 'Add'}
           </button>
         </form>
+      )}
+
+      {contextMenu && (
+        <DrawingContextMenu
+          x={contextMenu.x}
+          y={contextMenu.y}
+          drawing={contextMenu.drawing}
+          onClose={() => setContextMenu(null)}
+          onOpenSettings={() => setObjectModalId(contextMenu.drawing.id)}
+          onToggleLock={() =>
+            onUpdateDrawing({
+              ...contextMenu.drawing,
+              locked: !contextMenu.drawing.locked,
+            })
+          }
+          onBringFront={() => onReorderDrawing(contextMenu.drawing.id, 'front')}
+          onSendBack={() => onReorderDrawing(contextMenu.drawing.id, 'back')}
+          onDuplicate={() => {
+            const cloned = shiftDrawing(
+              { ...contextMenu.drawing, id: `${contextMenu.drawing.type}-${Date.now()}` },
+              timeframeSeconds * 2,
+              0
+            );
+            onAddDrawing(cloned);
+            setSelectedDrawingId(cloned.id);
+          }}
+          onDelete={() => {
+            if (!drawingsLocked && !contextMenu.drawing.locked) {
+              onRemoveDrawing(contextMenu.drawing.id);
+              setSelectedDrawingId(null);
+            }
+          }}
+        />
+      )}
+
+      {objectModalDrawing && (
+        <DrawingObjectModal
+          drawing={objectModalDrawing}
+          symbolId={symbolId}
+          currentTimeframe={timeframe}
+          onClose={() => setObjectModalId(null)}
+        />
       )}
     </div>
   );

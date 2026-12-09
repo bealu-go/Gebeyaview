@@ -18,6 +18,9 @@ export class BinanceProvider implements MarketDataProvider {
 
   async fetchCandles(opts: CandleRequestOptions): Promise<Candle[]> {
     const limit = opts.lowBandwidth ? 240 : 600;
+    if (opts.timeframe === '5s' || opts.timeframe === '15s') {
+      return generateSyntheticCandles(opts.instrument, opts.timeframe, limit);
+    }
     const url = `${REST_BASE}/klines?symbol=${encodeURIComponent(
       opts.instrument.id
     )}&interval=${opts.timeframe}&limit=${limit}`;
