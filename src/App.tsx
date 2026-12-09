@@ -7,9 +7,11 @@ import {
   subscribeWatchlistQuotes,
 } from './data/providers/ProviderRegistry';
 import { ChartWorkspace } from './components/chart/ChartWorkspace';
+import { DrawingToolbar } from './components/chart/DrawingToolbar';
+import { FloatingFavoritesBar } from './components/chart/FloatingFavoritesBar';
 import { TopBar } from './components/layout/TopBar';
 import { ForexFactoryNews } from './components/news/ForexFactoryNews';
-import { SettingsModal } from './components/settings/SettingsModal';
+import { SettingsModal, SettingsTab } from './components/settings/SettingsModal';
 import { SymbolSearchModal } from './components/watchlist/SymbolSearchModal';
 import { WatchlistPanel } from './components/watchlist/WatchlistPanel';
 import { WatchlistRail } from './components/watchlist/WatchlistRail';
@@ -37,7 +39,12 @@ export const App: React.FC = () => {
   const [quotes, setQuotes] = useState<Record<string, TickerQuote>>({});
   const [searchOpen, setSearchOpen] = useState(false);
   const [settingsOpen, setSettingsOpen] = useState(false);
+  const [settingsTab, setSettingsTab] = useState<SettingsTab>('symbol');
   const [fitSignal, setFitSignal] = useState(0);
+  const [zoomRequest, setZoomRequest] = useState<{
+    seq: number;
+    dir: 'in' | 'out';
+  } | null>(null);
 
   const activeInstrument = useMemo(
     () => getInstrumentById(activeSymbol),
@@ -150,12 +157,28 @@ export const App: React.FC = () => {
         activeInstrument={activeInstrument}
         feedStatus={feedStatus}
         onOpenSearch={() => setSearchOpen(true)}
-        onOpenSettings={() => setSettingsOpen(true)}
+        onOpenSettings={() => {
+          setSettingsTab('symbol');
+          setSettingsOpen(true);
+        }}
+        onOpenAsianSettings={() => {
+          setSettingsTab('asian');
+          setSettingsOpen(true);
+        }}
         onFitChart={() => setFitSignal((n) => n + 1)}
       />
 
-      {/* Pure Chart Workspace + Right Watchlist */}
+      {/* Left Drawing Rail + Pure Chart Workspace + Right Watchlist */}
       <div className="flex-1 min-h-0 min-w-0 flex overflow-hidden relative">
+        <DrawingToolbar
+          activeSymbol={activeInstrument.id}
+          onZoom={(dir) => setZoomRequest((prev) => ({ seq: (prev?.seq ?? 0) + 1, dir }))}
+          onOpenSettings={() => {
+            setSettingsTab('symbol');
+            setSettingsOpen(true);
+          }}
+        />
+
         <main className="flex-1 min-w-0 min-h-0 flex flex-col overflow-hidden">
           <ChartWorkspace
             instrument={activeInstrument}
@@ -163,6 +186,7 @@ export const App: React.FC = () => {
             loading={chartLoading}
             quote={quotes[activeInstrument.id]}
             fitSignal={fitSignal}
+            zoomRequest={zoomRequest}
           />
         </main>
 
@@ -196,9 +220,14 @@ export const App: React.FC = () => {
         )}
       </div>
 
+      <FloatingFavoritesBar />
       <ForexFactoryNews />
       <SymbolSearchModal open={searchOpen} onClose={() => setSearchOpen(false)} />
-      <SettingsModal open={settingsOpen} onClose={() => setSettingsOpen(false)} />
+      <SettingsModal
+        open={settingsOpen}
+        initialTab={settingsTab}
+        onClose={() => setSettingsOpen(false)}
+      />
     </div>
   );
 };

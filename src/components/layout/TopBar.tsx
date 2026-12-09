@@ -3,11 +3,9 @@ import {
   Activity,
   BarChart3,
   CandlestickChart,
-  Crosshair,
   LineChart,
   List,
   Maximize2,
-  Minus,
   Moon,
   Newspaper,
   Search,
@@ -15,7 +13,6 @@ import {
   SlidersHorizontal,
   Sun,
   Trash2,
-  TrendingUp,
 } from 'lucide-react';
 import { TIMEFRAMES } from '../../data/catalog';
 import { t } from '../../i18n/translations';
@@ -33,6 +30,7 @@ import {
   formatShortClockInZone,
 } from '../../utils/timezone';
 import { Button } from '../ui/Button';
+import { GebeyaLogo } from '../ui/GebeyaLogo';
 import { Select } from '../ui/Select';
 import { Tooltip } from '../ui/Tooltip';
 
@@ -41,6 +39,7 @@ interface TopBarProps {
   feedStatus: FeedStatus;
   onOpenSearch: () => void;
   onOpenSettings: () => void;
+  onOpenAsianSettings: () => void;
   onFitChart: () => void;
 }
 
@@ -49,6 +48,7 @@ export const TopBar: React.FC<TopBarProps> = ({
   feedStatus,
   onOpenSearch,
   onOpenSettings,
+  onOpenAsianSettings,
   onFitChart,
 }) => {
   const {
@@ -66,7 +66,6 @@ export const TopBar: React.FC<TopBarProps> = ({
     indicators,
     toggleIndicator,
     drawingTool,
-    setDrawingTool,
     drawingsBySymbol,
     clearDrawings,
     chartSettings,
@@ -106,17 +105,25 @@ export const TopBar: React.FC<TopBarProps> = ({
 
   const chartTypes: { id: ChartType; label: string; icon: React.ReactNode }[] = [
     { id: 'candles', label: 'Candles', icon: <CandlestickChart className="w-3.5 h-3.5" /> },
+    { id: 'hollow', label: 'Hollow Candles', icon: <CandlestickChart className="w-3.5 h-3.5 opacity-70" /> },
     { id: 'bar', label: 'Bars', icon: <BarChart3 className="w-3.5 h-3.5" /> },
     { id: 'line', label: 'Line', icon: <LineChart className="w-3.5 h-3.5" /> },
     { id: 'area', label: 'Area', icon: <Activity className="w-3.5 h-3.5" /> },
   ];
 
   const indicatorItems: { key: keyof IndicatorSettings; label: string }[] = [
-    { key: 'sma20', label: 'SMA (20)' },
-    { key: 'ema50', label: 'EMA (50)' },
-    { key: 'bollinger', label: 'Bollinger (20, 2)' },
+    { key: 'sma20', label: 'SMA 20' },
+    { key: 'sma50', label: 'SMA 50' },
+    { key: 'sma200', label: 'SMA 200' },
+    { key: 'ema9', label: 'EMA 9' },
+    { key: 'ema20', label: 'EMA 20' },
+    { key: 'ema50', label: 'EMA 50' },
+    { key: 'bollinger', label: 'BB (20, 2)' },
+    { key: 'vwap', label: 'VWAP' },
     { key: 'rsi14', label: 'RSI (14)' },
-    { key: 'macd', label: 'MACD (12, 26, 9)' },
+    { key: 'macd', label: 'MACD' },
+    { key: 'stochastic', label: 'Stoch (14, 3)' },
+    { key: 'atr14', label: 'ATR (14)' },
   ];
 
   const statusDotColor =
@@ -132,9 +139,12 @@ export const TopBar: React.FC<TopBarProps> = ({
     <header className="h-10 bg-[var(--bg-surface)] border-b border-[var(--border-subtle)] px-2 sm:px-3 flex items-center justify-between gap-1.5 shrink-0 select-none z-30">
       {/* Left: Brand, Symbol Search, Timeframe */}
       <div className="flex items-center gap-1.5 sm:gap-2 min-w-0">
-        <span className="text-[13px] font-bold tracking-tight text-[var(--text-primary)] whitespace-nowrap shrink-0">
-          {t(language, 'brandName')}
-        </span>
+        <div className="flex items-center gap-1.5 shrink-0">
+          <GebeyaLogo size={20} />
+          <span className="text-[13px] font-bold tracking-tight text-[var(--text-primary)] whitespace-nowrap">
+            {t(language, 'brandName')}
+          </span>
+        </div>
 
         <button
           type="button"
@@ -215,7 +225,7 @@ export const TopBar: React.FC<TopBarProps> = ({
           </Tooltip>
 
           {toolsOpen && (
-            <div className="fixed sm:absolute right-2 sm:right-0 top-11 sm:top-full sm:mt-1.5 w-64 rounded-[var(--radius-md)] bg-[var(--bg-popover)] shadow-[var(--shadow-popover)] p-2.5 z-50 space-y-2.5">
+            <div className="fixed sm:absolute right-2 sm:right-0 top-11 sm:top-full sm:mt-1.5 w-72 max-h-[75vh] overflow-y-auto overscroll-contain rounded-[var(--radius-md)] bg-[var(--bg-popover)] shadow-[var(--shadow-popover)] p-2.5 z-50 space-y-2.5">
               {/* Mobile timezone quick selector inside Tools */}
               <div className="lg:hidden space-y-1">
                 <div className="text-[11px] font-medium text-[var(--text-muted)]">
@@ -238,7 +248,7 @@ export const TopBar: React.FC<TopBarProps> = ({
                 <div className="text-[11px] font-medium text-[var(--text-muted)]">
                   Chart Type
                 </div>
-                <div className="grid grid-cols-4 gap-1">
+                <div className="grid grid-cols-5 gap-1">
                   {chartTypes.map((ct) => (
                     <Button
                       key={ct.id}
@@ -254,10 +264,10 @@ export const TopBar: React.FC<TopBarProps> = ({
                 </div>
               </div>
 
-              {/* Drawings & Volume & Fit */}
+              {/* Quick Actions */}
               <div className="space-y-1">
                 <div className="text-[11px] font-medium text-[var(--text-muted)]">
-                  Tools & Scale
+                  Scale & Workspace
                 </div>
                 <div className="flex flex-wrap gap-1">
                   <Button
@@ -270,41 +280,15 @@ export const TopBar: React.FC<TopBarProps> = ({
                   </Button>
                   <Button
                     size="xs"
-                    active={drawingTool === 'crosshair'}
                     onClick={() => {
-                      setDrawingTool('crosshair');
+                      onFitChart();
                       setToolsOpen(false);
                     }}
                     className="h-7"
-                    title="Crosshair"
+                    title="Fit chart"
                   >
-                    <Crosshair className="w-3.5 h-3.5" />
-                  </Button>
-                  <Button
-                    size="xs"
-                    active={drawingTool === 'hline'}
-                    onClick={() => {
-                      setDrawingTool(drawingTool === 'hline' ? 'crosshair' : 'hline');
-                      setToolsOpen(false);
-                    }}
-                    className="h-7"
-                  >
-                    <Minus className="w-3 h-3" />
-                    <span>H-Line</span>
-                  </Button>
-                  <Button
-                    size="xs"
-                    active={drawingTool === 'trendline'}
-                    onClick={() => {
-                      setDrawingTool(
-                        drawingTool === 'trendline' ? 'crosshair' : 'trendline'
-                      );
-                      setToolsOpen(false);
-                    }}
-                    className="h-7"
-                  >
-                    <TrendingUp className="w-3 h-3" />
-                    <span>Trend</span>
+                    <Maximize2 className="w-3 h-3" />
+                    <span>Fit</span>
                   </Button>
                   {drawingsCount > 0 && (
                     <Button
@@ -324,27 +308,46 @@ export const TopBar: React.FC<TopBarProps> = ({
                       {confirmClear && <span>Confirm</span>}
                     </Button>
                   )}
-                  <Button
-                    size="xs"
-                    onClick={() => {
-                      onFitChart();
-                      setToolsOpen(false);
-                    }}
-                    className="h-7"
-                    title="Fit chart"
-                  >
-                    <Maximize2 className="w-3 h-3" />
-                    <span>Fit</span>
-                  </Button>
                 </div>
               </div>
 
-              {/* Indicators */}
-              <div className="space-y-1 border-t border-[var(--border-subtle)] pt-2">
+              {/* All Indicators including Asian Session Settings by - Gebeyaview */}
+              <div className="space-y-1.5 border-t border-[var(--border-subtle)] pt-2">
                 <div className="text-[11px] font-medium text-[var(--text-muted)]">
                   Indicators
                 </div>
-                <div className="space-y-0.5">
+
+                {/* Featured Session Indicator */}
+                <div
+                  className={`flex items-center justify-between gap-1 px-2 py-1.5 rounded-[var(--radius-sm)] text-[11px] transition-colors ${
+                    indicators.asianSession
+                      ? 'bg-[var(--color-accent-soft)] text-[var(--color-accent)] font-medium'
+                      : 'bg-[var(--bg-elevated)] text-[var(--text-primary)] hover:bg-[var(--bg-hover)]'
+                  }`}
+                >
+                  <button
+                    type="button"
+                    onClick={() => toggleIndicator('asianSession')}
+                    className="flex-1 text-left truncate cursor-pointer"
+                    title="Asian Session Settings by - Gebeyaview"
+                  >
+                    Asian Session Settings by - Gebeyaview
+                  </button>
+                  <button
+                    type="button"
+                    aria-label="Configure Asian Session Settings"
+                    title="Session time & color settings"
+                    onClick={() => {
+                      setToolsOpen(false);
+                      onOpenAsianSettings();
+                    }}
+                    className="p-0.5 rounded hover:bg-[var(--bg-hover)] text-[var(--text-muted)] hover:text-[var(--text-primary)] cursor-pointer shrink-0"
+                  >
+                    <Settings className="w-3.5 h-3.5" />
+                  </button>
+                </div>
+
+                <div className="grid grid-cols-2 gap-1">
                   {indicatorItems.map((item) => {
                     const on = indicators[item.key];
                     return (
@@ -352,15 +355,19 @@ export const TopBar: React.FC<TopBarProps> = ({
                         key={item.key}
                         type="button"
                         onClick={() => toggleIndicator(item.key)}
-                        className="w-full flex items-center justify-between px-2 py-1 rounded-[var(--radius-sm)] text-[12px] text-[var(--text-primary)] hover:bg-[var(--bg-hover)] cursor-pointer"
+                        className={`flex items-center justify-between px-2 py-1.5 rounded-[var(--radius-sm)] text-[11px] cursor-pointer transition-colors ${
+                          on
+                            ? 'bg-[var(--color-accent-soft)] text-[var(--color-accent)] font-medium'
+                            : 'text-[var(--text-primary)] hover:bg-[var(--bg-hover)]'
+                        }`}
                       >
-                        <span>{item.label}</span>
+                        <span className="truncate">{item.label}</span>
                         <span
-                          className={`text-[11px] font-medium ${
+                          className={`text-[10px] ${
                             on ? 'text-[var(--color-accent)]' : 'text-[var(--text-muted)]'
                           }`}
                         >
-                          {on ? 'On' : 'Off'}
+                          {on ? 'On' : ''}
                         </span>
                       </button>
                     );

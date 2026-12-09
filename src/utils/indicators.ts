@@ -18,6 +18,12 @@ export interface MacdPoint {
   histogram: number;
 }
 
+export interface StochasticPoint {
+  time: number;
+  k: number;
+  d: number;
+}
+
 export function precisionFor(price: number): number {
   const abs = Math.abs(price);
   if (abs >= 1000) return 2;
@@ -69,6 +75,30 @@ export function computeEMA(candles: Candle[], period: number): LinePoint[] {
   for (let i = period; i < candles.length; i++) {
     ema = candles[i].close * k + ema * (1 - k);
     out.push({ time: candles[i].time, value: ema });
+  }
+  return out;
+}
+
+export function computeVWAP(candles: Candle[]): LinePoint[] {
+  const out: LinePoint[] = [];
+  if (candles.length === 0) return out;
+  let cumPV = 0;
+  let cumVol = 0;
+  let currentDay = '';
+
+  for (const c of candles) {
+    const d = new Date(c.time * 1000);
+    const dayKey = `${d.getUTCFullYear()}-${d.getUTCMonth()}-${d.getUTCDate()}`;
+    if (dayKey !== currentDay) {
+      currentDay = dayKey;
+      cumPV = 0;
+      cumVol = 0;
+    }
+    const typical = (c.high + c.low + c.close) / 3;
+    const vol = Math.max(0.0001, c.volume);
+    cumPV += typical * vol;
+    cumVol += vol;
+    out.push({ time: c.time, value: cumPV / cumVol });
   }
   return out;
 }
@@ -172,6 +202,61 @@ export function computeMACD(
       signal,
       histogram: macdLine[i].value - signal,
     });
+  }
+  return out;
+}
+
+export function computeStochastic(
+  candles: Candle[],
+  kPeriod = 14,
+  dPeriod = 3
+): StochasticPoint[] {
+  const rawK: LinePoint[] = [];
+  if (candles.length < kPeriod) return [];
+
+  for (let i = kPeriod - 1; i < candles.length; i++) {
+    let hh = -Infinity;
+    let ll = Infinity;
+    for (let j = i - kPeriod + 1; j <= i; j++) {
+      if (candles[j].high > hh) hh = candles[j].high;
+      if (candles[j].low < ll) ll = candles[j].low;
+    }
+    const denom = hh - ll;
+    const k = denom > 0 ? ((candles[i].close - ll) / denom) * 100 : 50;
+    rawK.push({ time: candles[i].time, value: k });
+  }
+
+  const out: StochasticPoint[] = [];
+  for (let i = dPeriod - 1; i < rawK.length; i++) {
+    let sum = 0;
+    for (let j = i - dPeriod + 1; j <= i; j++) sum += rawK[j].value;
+    out.push({ time: rawK[i].time, k: rawK[i].value, d: sum / dPeriod });
+  }
+  return out;
+}
+
+export function computeATR(candles: Candle[], period = 14): LinePoint[] {
+  const out: LinePoint[] = [];
+  if (candles.length <= period) return out;
+  const trs: number[] = [];
+  for (let i = 1; i < candles.length; i++) {
+    const prevClose = candles[i - 1].close;
+    const c = candles[i];
+    trs.push(
+      Math.max(
+        c.high - c.low,
+        Math.abs(c.high - prevClose),
+        Math.abs(c.low - prevClose)
+      )
+    );
+  }
+  let sum = 0;
+  for (let i = 0; i < period; i++) sum += trs[i];
+  let atr = sum / period;
+  out.push({ time: candles[period].time, value: atr });
+  for (let i = period; i < trs.length; i++) {
+    atr = (atr * (period - 1) + trs[i]) / period;
+    out.push({ time: candles[i + 1].time, value: atr });
   }
   return out;
 }

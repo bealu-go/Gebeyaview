@@ -2,18 +2,25 @@ import React, { useEffect, useState } from 'react';
 import {
   Activity,
   CandlestickChart,
+  Clock,
   Database,
   LayoutGrid,
+  LineChart,
   RotateCcw,
   Sliders,
   X,
 } from 'lucide-react';
 import { t } from '../../i18n/translations';
-import { useTerminalStore } from '../../store/useTerminalStore';
+import {
+  DEFAULT_ASIAN_SESSION_SETTINGS,
+  DEFAULT_INDICATOR_COLORS,
+  useTerminalStore,
+} from '../../store/useTerminalStore';
 import {
   ChartType,
   DataSourceMode,
   GridMode,
+  IndicatorColorSettings,
   LanguageCode,
   LineStyleMode,
   MagnetMode,
@@ -23,14 +30,23 @@ import {
 } from '../../types/market';
 import { TIMEZONE_OPTIONS, TimezoneId } from '../../utils/timezone';
 import { Button } from '../ui/Button';
+import { ColorPickerPopover } from '../ui/ColorPickerPopover';
 import { Select } from '../ui/Select';
+
+export type SettingsTab =
+  | 'symbol'
+  | 'status'
+  | 'scales'
+  | 'canvas'
+  | 'indicators'
+  | 'asian'
+  | 'data';
 
 interface SettingsModalProps {
   open: boolean;
+  initialTab?: SettingsTab;
   onClose: () => void;
 }
-
-type SettingsTab = 'symbol' | 'status' | 'scales' | 'canvas' | 'data';
 
 const SettingRow: React.FC<{
   label: string;
@@ -60,21 +76,15 @@ const ToggleBox: React.FC<{
   />
 );
 
-const ColorSwatch: React.FC<{
-  value: string;
-  onChange: (val: string) => void;
-  ariaLabel: string;
-}> = ({ value, onChange, ariaLabel }) => (
-  <input
-    type="color"
-    aria-label={ariaLabel}
-    value={value}
-    onChange={(e) => onChange(e.target.value)}
-    className="w-7 h-6 p-0 border border-[var(--border-default)] rounded-[var(--radius-sm)] cursor-pointer bg-transparent"
-  />
-);
+function formatHHMM(h: number, m: number): string {
+  return `${String(h).padStart(2, '0')}:${String(m).padStart(2, '0')}`;
+}
 
-export const SettingsModal: React.FC<SettingsModalProps> = ({ open, onClose }) => {
+export const SettingsModal: React.FC<SettingsModalProps> = ({
+  open,
+  initialTab,
+  onClose,
+}) => {
   const {
     theme,
     setTheme,
@@ -86,6 +96,12 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({ open, onClose }) =
     setChartType,
     chartSettings,
     updateChartSettings,
+    indicators,
+    toggleIndicator,
+    indicatorColors,
+    updateIndicatorColors,
+    asianSessionSettings,
+    updateAsianSessionSettings,
     dataSource,
     setDataSource,
     lowBandwidth,
@@ -93,7 +109,13 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({ open, onClose }) =
     resetPreferences,
   } = useTerminalStore();
 
-  const [activeTab, setActiveTab] = useState<SettingsTab>('symbol');
+  const [activeTab, setActiveTab] = useState<SettingsTab>(initialTab ?? 'symbol');
+
+  useEffect(() => {
+    if (open && initialTab) {
+      setActiveTab(initialTab);
+    }
+  }, [open, initialTab]);
 
   useEffect(() => {
     if (!open) return;
@@ -111,8 +133,37 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({ open, onClose }) =
     { id: 'status', label: 'Status line', icon: <Activity className="w-3.5 h-3.5" /> },
     { id: 'scales', label: 'Scales & lines', icon: <Sliders className="w-3.5 h-3.5" /> },
     { id: 'canvas', label: 'Canvas', icon: <LayoutGrid className="w-3.5 h-3.5" /> },
+    { id: 'indicators', label: 'Indicators', icon: <LineChart className="w-3.5 h-3.5" /> },
+    { id: 'asian', label: 'Asian Session', icon: <Clock className="w-3.5 h-3.5" /> },
     { id: 'data', label: 'Data & alerts', icon: <Database className="w-3.5 h-3.5" /> },
   ];
+
+  const indicatorColorRows: {
+    key: keyof IndicatorColorSettings;
+    label: string;
+    toggleKey?: keyof typeof indicators;
+  }[] = [
+    { key: 'sma20', label: 'SMA (20)', toggleKey: 'sma20' },
+    { key: 'sma50', label: 'SMA (50)', toggleKey: 'sma50' },
+    { key: 'sma200', label: 'SMA (200)', toggleKey: 'sma200' },
+    { key: 'ema9', label: 'EMA (9)', toggleKey: 'ema9' },
+    { key: 'ema20', label: 'EMA (20)', toggleKey: 'ema20' },
+    { key: 'ema50', label: 'EMA (50)', toggleKey: 'ema50' },
+    { key: 'bollinger', label: 'Bollinger Bands (20, 2)', toggleKey: 'bollinger' },
+    { key: 'vwap', label: 'VWAP', toggleKey: 'vwap' },
+    { key: 'rsi14', label: 'RSI (14)', toggleKey: 'rsi14' },
+    { key: 'macdLine', label: 'MACD Line (12, 26)', toggleKey: 'macd' },
+    { key: 'macdSignal', label: 'MACD Signal (9)' },
+    { key: 'stochK', label: 'Stochastic %K (14)', toggleKey: 'stochastic' },
+    { key: 'stochD', label: 'Stochastic %D (3)' },
+    { key: 'atr14', label: 'ATR (14)', toggleKey: 'atr14' },
+  ];
+
+  const defaultBg1 = theme === 'dark' ? '#0b0e14' : '#ffffff';
+  const defaultBg2 = theme === 'dark' ? '#131722' : '#eef2f7';
+  const defaultGrid = theme === 'dark' ? '#262f42' : '#d6dce6';
+  const defaultCrosshair = theme === 'dark' ? '#687287' : '#788296';
+  const defaultScaleText = theme === 'dark' ? '#9aa3b5' : '#4c5567';
 
   return (
     <div
@@ -125,7 +176,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({ open, onClose }) =
       }}
     >
       <div
-        className="w-full max-w-[660px] max-h-[86vh] rounded-[var(--radius-lg)] bg-[var(--bg-popover)] shadow-[var(--shadow-modal)] flex flex-col overflow-hidden touch-auto"
+        className="w-full max-w-[680px] max-h-[86vh] rounded-[var(--radius-lg)] bg-[var(--bg-popover)] shadow-[var(--shadow-modal)] flex flex-col overflow-hidden touch-auto"
         onClick={(e) => e.stopPropagation()}
       >
         {/* Header */}
@@ -138,7 +189,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({ open, onClose }) =
           </Button>
         </div>
 
-        {/* Body: Left Tabs on sm+, Top Scroll Tabs on mobile */}
+        {/* Body */}
         <div className="flex-1 min-h-0 flex flex-col sm:flex-row overflow-hidden">
           <nav
             aria-label="Settings sections"
@@ -175,23 +226,26 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({ open, onClose }) =
                     onChange={(e) => setChartType(e.target.value as ChartType)}
                     options={[
                       { value: 'candles', label: 'Candles' },
+                      { value: 'hollow', label: 'Hollow candles' },
                       { value: 'bar', label: 'Bars' },
                       { value: 'line', label: 'Line' },
                       { value: 'area', label: 'Area' },
                     ]}
-                    className="w-36"
+                    className="w-40"
                   />
                 </SettingRow>
 
                 <SettingRow label="Body colors" hint="Bullish / Bearish candle body">
-                  <ColorSwatch
+                  <ColorPickerPopover
                     ariaLabel="Body up color"
                     value={chartSettings.upColor}
+                    presetCategory="bull"
                     onChange={(v) => updateChartSettings({ upColor: v })}
                   />
-                  <ColorSwatch
+                  <ColorPickerPopover
                     ariaLabel="Body down color"
                     value={chartSettings.downColor}
+                    presetCategory="bear"
                     onChange={(v) => updateChartSettings({ downColor: v })}
                   />
                 </SettingRow>
@@ -202,14 +256,16 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({ open, onClose }) =
                     checked={chartSettings.borderVisible}
                     onChange={(c) => updateChartSettings({ borderVisible: c })}
                   />
-                  <ColorSwatch
+                  <ColorPickerPopover
                     ariaLabel="Border up color"
                     value={chartSettings.borderUpColor}
+                    presetCategory="bull"
                     onChange={(v) => updateChartSettings({ borderUpColor: v })}
                   />
-                  <ColorSwatch
+                  <ColorPickerPopover
                     ariaLabel="Border down color"
                     value={chartSettings.borderDownColor}
+                    presetCategory="bear"
                     onChange={(v) => updateChartSettings({ borderDownColor: v })}
                   />
                 </SettingRow>
@@ -220,14 +276,16 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({ open, onClose }) =
                     checked={chartSettings.wickVisible}
                     onChange={(c) => updateChartSettings({ wickVisible: c })}
                   />
-                  <ColorSwatch
+                  <ColorPickerPopover
                     ariaLabel="Wick up color"
                     value={chartSettings.wickUpColor}
+                    presetCategory="bull"
                     onChange={(v) => updateChartSettings({ wickUpColor: v })}
                   />
-                  <ColorSwatch
+                  <ColorPickerPopover
                     ariaLabel="Wick down color"
                     value={chartSettings.wickDownColor}
+                    presetCategory="bear"
                     onChange={(v) => updateChartSettings({ wickDownColor: v })}
                   />
                 </SettingRow>
@@ -237,6 +295,14 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({ open, onClose }) =
                     ariaLabel="Show last price line"
                     checked={chartSettings.showLastPriceLine}
                     onChange={(c) => updateChartSettings({ showLastPriceLine: c })}
+                  />
+                </SettingRow>
+
+                <SettingRow label="Previous day close line">
+                  <ToggleBox
+                    ariaLabel="Show previous day close line"
+                    checked={chartSettings.showPrevCloseLine}
+                    onChange={(c) => updateChartSettings({ showPrevCloseLine: c })}
                   />
                 </SettingRow>
 
@@ -324,6 +390,15 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({ open, onClose }) =
                     ariaLabel="Show active indicator titles"
                     checked={chartSettings.statusShowIndicators}
                     onChange={(c) => updateChartSettings({ statusShowIndicators: c })}
+                  />
+                </SettingRow>
+                <SettingRow label="Indicator values" hint="Live numeric readouts in status line">
+                  <ToggleBox
+                    ariaLabel="Show indicator values"
+                    checked={chartSettings.statusShowIndicatorValues}
+                    onChange={(c) =>
+                      updateChartSettings({ statusShowIndicatorValues: c })
+                    }
                   />
                 </SettingRow>
               </>
@@ -494,6 +569,41 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({ open, onClose }) =
                   />
                 </SettingRow>
 
+                <SettingRow label="Background" hint="Solid or vertical gradient canvas">
+                  <Select
+                    aria-label="Background type"
+                    value={chartSettings.bgType}
+                    onChange={(e) =>
+                      updateChartSettings({
+                        bgType: e.target.value as 'solid' | 'gradient',
+                      })
+                    }
+                    options={[
+                      { value: 'solid', label: 'Solid' },
+                      { value: 'gradient', label: 'Gradient' },
+                    ]}
+                    className="w-24"
+                  />
+                  <ColorPickerPopover
+                    ariaLabel="Canvas background color"
+                    value={chartSettings.customBgColor}
+                    fallbackColor={defaultBg1}
+                    presetCategory="canvas"
+                    allowAuto
+                    onChange={(v) => updateChartSettings({ customBgColor: v })}
+                  />
+                  {chartSettings.bgType === 'gradient' && (
+                    <ColorPickerPopover
+                      ariaLabel="Canvas bottom gradient color"
+                      value={chartSettings.customBgColor2}
+                      fallbackColor={defaultBg2}
+                      presetCategory="canvas"
+                      allowAuto
+                      onChange={(v) => updateChartSettings({ customBgColor2: v })}
+                    />
+                  )}
+                </SettingRow>
+
                 <SettingRow label="Grid lines">
                   <Select
                     aria-label="Grid lines"
@@ -508,6 +618,14 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({ open, onClose }) =
                       { value: 'none', label: 'None' },
                     ]}
                     className="w-36"
+                  />
+                  <ColorPickerPopover
+                    ariaLabel="Grid color"
+                    value={chartSettings.gridColor}
+                    fallbackColor={defaultGrid}
+                    presetCategory="canvas"
+                    allowAuto
+                    onChange={(v) => updateChartSettings({ gridColor: v })}
                   />
                 </SettingRow>
 
@@ -525,26 +643,39 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({ open, onClose }) =
                       { value: 'dotted', label: 'Dotted' },
                       { value: 'solid', label: 'Solid' },
                     ]}
-                    className="w-36"
+                    className="w-32"
+                  />
+                  <ColorPickerPopover
+                    ariaLabel="Crosshair color"
+                    value={chartSettings.crosshairColor}
+                    fallbackColor={defaultCrosshair}
+                    presetCategory="indicator"
+                    allowAuto
+                    onChange={(v) => updateChartSettings({ crosshairColor: v })}
                   />
                 </SettingRow>
 
                 <SettingRow label="Crosshair magnet" hint="Snaps crosshair to OHLC">
                   <Select
                     aria-label="Crosshair magnet"
-                    value={chartSettings.magnetMode}
+                    value={
+                      chartSettings.magnetMode === 'magnet'
+                        ? 'weak'
+                        : chartSettings.magnetMode
+                    }
                     onChange={(e) =>
                       updateChartSettings({ magnetMode: e.target.value as MagnetMode })
                     }
                     options={[
                       { value: 'off', label: 'Off' },
-                      { value: 'magnet', label: 'Magnet (OHLC)' },
+                      { value: 'weak', label: 'Weak Magnet (OHLC)' },
+                      { value: 'strong', label: 'Strong Magnet (OHLC)' },
                     ]}
-                    className="w-36"
+                    className="w-40"
                   />
                 </SettingRow>
 
-                <SettingRow label="Scale text size">
+                <SettingRow label="Scales text">
                   <Select
                     aria-label="Scale text size"
                     value={String(chartSettings.scaleFontSize)}
@@ -557,27 +688,241 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({ open, onClose }) =
                       { value: '12', label: '12 px' },
                       { value: '13', label: '13 px' },
                     ]}
-                    className="w-32"
+                    className="w-24"
+                  />
+                  <ColorPickerPopover
+                    ariaLabel="Scale text color"
+                    value={chartSettings.scaleTextColor}
+                    fallbackColor={defaultScaleText}
+                    presetCategory="canvas"
+                    allowAuto
+                    onChange={(v) => updateChartSettings({ scaleTextColor: v })}
                   />
                 </SettingRow>
 
-                <SettingRow label="Custom chart background">
-                  <ColorSwatch
-                    ariaLabel="Custom chart background color"
-                    value={
-                      chartSettings.customBgColor ||
-                      (theme === 'dark' ? '#0b0e14' : '#ffffff')
-                    }
-                    onChange={(v) => updateChartSettings({ customBgColor: v })}
+                <SettingRow label="Watermark" hint="Symbol & timeframe behind candles">
+                  <ToggleBox
+                    ariaLabel="Show chart watermark"
+                    checked={chartSettings.showWatermark}
+                    onChange={(c) => updateChartSettings({ showWatermark: c })}
                   />
-                  {chartSettings.customBgColor && (
-                    <Button
-                      size="xs"
-                      onClick={() => updateChartSettings({ customBgColor: '' })}
-                    >
-                      Auto
-                    </Button>
-                  )}
+                </SettingRow>
+
+                <SettingRow label="Session breaks" hint="Vertical lines at 00:00 UTC day change">
+                  <ToggleBox
+                    ariaLabel="Show session breaks"
+                    checked={chartSettings.showSessionBreaks}
+                    onChange={(c) => updateChartSettings({ showSessionBreaks: c })}
+                  />
+                </SettingRow>
+              </>
+            )}
+
+            {activeTab === 'indicators' && (
+              <>
+                {indicatorColorRows.map((row) => (
+                  <SettingRow key={row.key} label={row.label}>
+                    {row.toggleKey && (
+                      <ToggleBox
+                        ariaLabel={`Toggle ${row.label}`}
+                        checked={indicators[row.toggleKey]}
+                        onChange={() => row.toggleKey && toggleIndicator(row.toggleKey)}
+                      />
+                    )}
+                    <ColorPickerPopover
+                      ariaLabel={`${row.label} color`}
+                      value={indicatorColors[row.key]}
+                      presetCategory="indicator"
+                      onChange={(v) => updateIndicatorColors({ [row.key]: v })}
+                    />
+                  </SettingRow>
+                ))}
+
+                <SettingRow label="Reset indicator colors">
+                  <Button
+                    size="xs"
+                    onClick={() => updateIndicatorColors(DEFAULT_INDICATOR_COLORS)}
+                  >
+                    Reset defaults
+                  </Button>
+                </SettingRow>
+              </>
+            )}
+
+            {activeTab === 'asian' && (
+              <>
+                <SettingRow
+                  label="Asian Session Settings by - Gebeyaview"
+                  hint="Shades Asian session, marks ARH / ARL & 00:00 Midnight Open"
+                >
+                  <ToggleBox
+                    ariaLabel="Enable Asian Session indicator"
+                    checked={indicators.asianSession}
+                    onChange={() => toggleIndicator('asianSession')}
+                  />
+                </SettingRow>
+
+                <SettingRow
+                  label="History (days back)"
+                  hint="Default shows only the present day"
+                >
+                  <Select
+                    aria-label="Asian session days back"
+                    value={String(asianSessionSettings.daysBack ?? 1)}
+                    onChange={(e) =>
+                      updateAsianSessionSettings({
+                        daysBack: Number(e.target.value),
+                      })
+                    }
+                    options={[
+                      { value: '1', label: 'Present day only' },
+                      { value: '2', label: 'Last 2 days' },
+                      { value: '3', label: 'Last 3 days' },
+                      { value: '5', label: 'Last 5 days' },
+                      { value: '7', label: 'Last 7 days' },
+                      { value: '0', label: 'All loaded days' },
+                    ]}
+                    className="w-40"
+                  />
+                </SettingRow>
+
+                <SettingRow label="Session timezone (UTC offset)" hint="Default UTC-5 (New York EST)">
+                  <Select
+                    aria-label="Asian session UTC offset"
+                    value={String(asianSessionSettings.utcOffsetHours)}
+                    onChange={(e) =>
+                      updateAsianSessionSettings({ utcOffsetHours: Number(e.target.value) })
+                    }
+                    options={[
+                      { value: '-5', label: 'UTC-5 (NY EST)' },
+                      { value: '-4', label: 'UTC-4 (NY EDT)' },
+                      { value: '0', label: 'UTC+0 (London)' },
+                      { value: '3', label: 'UTC+3 (Ethiopia EAT)' },
+                      { value: '4', label: 'UTC+4 (Dubai)' },
+                      { value: '8', label: 'UTC+8 (Singapore)' },
+                      { value: '9', label: 'UTC+9 (Tokyo)' },
+                    ]}
+                    className="w-40"
+                  />
+                </SettingRow>
+
+                <SettingRow label="Session start time" hint="Default 19:00">
+                  <input
+                    type="time"
+                    aria-label="Asian session start time"
+                    value={formatHHMM(
+                      asianSessionSettings.startHour,
+                      asianSessionSettings.startMinute
+                    )}
+                    onChange={(e) => {
+                      const [hh, mm] = e.target.value.split(':').map(Number);
+                      if (Number.isFinite(hh) && Number.isFinite(mm)) {
+                        updateAsianSessionSettings({ startHour: hh, startMinute: mm });
+                      }
+                    }}
+                    className="h-7 px-2 rounded-[var(--radius-sm)] bg-[var(--bg-input)] border border-[var(--border-default)] font-mono-num text-[12px] text-[var(--text-primary)]"
+                  />
+                </SettingRow>
+
+                <SettingRow label="Session end time" hint="Default 00:00">
+                  <input
+                    type="time"
+                    aria-label="Asian session end time"
+                    value={formatHHMM(
+                      asianSessionSettings.endHour,
+                      asianSessionSettings.endMinute
+                    )}
+                    onChange={(e) => {
+                      const [hh, mm] = e.target.value.split(':').map(Number);
+                      if (Number.isFinite(hh) && Number.isFinite(mm)) {
+                        updateAsianSessionSettings({ endHour: hh, endMinute: mm });
+                      }
+                    }}
+                    className="h-7 px-2 rounded-[var(--radius-sm)] bg-[var(--bg-input)] border border-[var(--border-default)] font-mono-num text-[12px] text-[var(--text-primary)]"
+                  />
+                </SettingRow>
+
+                <SettingRow label="Midnight open time" hint="Dotted ray anchor (default 00:00)">
+                  <input
+                    type="time"
+                    aria-label="Midnight open time"
+                    value={formatHHMM(
+                      asianSessionSettings.midnightHour,
+                      asianSessionSettings.midnightMinute
+                    )}
+                    onChange={(e) => {
+                      const [hh, mm] = e.target.value.split(':').map(Number);
+                      if (Number.isFinite(hh) && Number.isFinite(mm)) {
+                        updateAsianSessionSettings({ midnightHour: hh, midnightMinute: mm });
+                      }
+                    }}
+                    className="h-7 px-2 rounded-[var(--radius-sm)] bg-[var(--bg-input)] border border-[var(--border-default)] font-mono-num text-[12px] text-[var(--text-primary)]"
+                  />
+                </SettingRow>
+
+                <SettingRow label="Session shading color & opacity" hint="Clean borderless rectangle">
+                  <ColorPickerPopover
+                    ariaLabel="Asian session fill color"
+                    value={asianSessionSettings.fillColor}
+                    presetCategory="session"
+                    onChange={(v) => updateAsianSessionSettings({ fillColor: v })}
+                  />
+                  <input
+                    type="range"
+                    min={5}
+                    max={45}
+                    value={Math.round(asianSessionSettings.fillOpacity * 100)}
+                    onChange={(e) =>
+                      updateAsianSessionSettings({
+                        fillOpacity: Number(e.target.value) / 100,
+                      })
+                    }
+                    aria-label="Asian session shading opacity"
+                    className="w-20 accent-[var(--color-accent)] cursor-pointer"
+                  />
+                </SettingRow>
+
+                <SettingRow label="ARH / ARL horizontal rays" hint="Asian Range High & Low">
+                  <ToggleBox
+                    ariaLabel="Show ARH and ARL rays"
+                    checked={asianSessionSettings.showArhArl}
+                    onChange={(c) => updateAsianSessionSettings({ showArhArl: c })}
+                  />
+                  <ColorPickerPopover
+                    ariaLabel="ARH color"
+                    value={asianSessionSettings.arhColor}
+                    presetCategory="bull"
+                    onChange={(v) => updateAsianSessionSettings({ arhColor: v })}
+                  />
+                  <ColorPickerPopover
+                    ariaLabel="ARL color"
+                    value={asianSessionSettings.arlColor}
+                    presetCategory="bear"
+                    onChange={(v) => updateAsianSessionSettings({ arlColor: v })}
+                  />
+                </SettingRow>
+
+                <SettingRow label="00:00 Midnight open dotted ray">
+                  <ToggleBox
+                    ariaLabel="Show 00:00 Midnight Open dotted ray"
+                    checked={asianSessionSettings.showMidnightOpen}
+                    onChange={(c) => updateAsianSessionSettings({ showMidnightOpen: c })}
+                  />
+                  <ColorPickerPopover
+                    ariaLabel="Midnight open ray color"
+                    value={asianSessionSettings.midnightOpenColor}
+                    presetCategory="session"
+                    onChange={(v) => updateAsianSessionSettings({ midnightOpenColor: v })}
+                  />
+                </SettingRow>
+
+                <SettingRow label="Reset Asian Session defaults">
+                  <Button
+                    size="xs"
+                    onClick={() => updateAsianSessionSettings(DEFAULT_ASIAN_SESSION_SETTINGS)}
+                  >
+                    Reset defaults
+                  </Button>
                 </SettingRow>
               </>
             )}

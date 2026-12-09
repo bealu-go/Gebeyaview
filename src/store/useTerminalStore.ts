@@ -1,17 +1,56 @@
 import { create } from 'zustand';
 import { persist } from 'zustand/middleware';
 import {
+  AsianSessionSettings,
   ChartDrawing,
   ChartSettings,
   ChartType,
   DataSourceMode,
   DrawingToolMode,
+  IndicatorColorSettings,
   IndicatorSettings,
   LanguageCode,
   ThemeMode,
   Timeframe,
 } from '../types/market';
 import { TimezoneId } from '../utils/timezone';
+
+export const DEFAULT_ASIAN_SESSION_SETTINGS: AsianSessionSettings = {
+  utcOffsetHours: -5,
+  startHour: 19,
+  startMinute: 0,
+  endHour: 0,
+  endMinute: 0,
+  midnightHour: 0,
+  midnightMinute: 0,
+  daysBack: 1,
+  fillColor: '#2962ff',
+  fillOpacity: 0.14,
+  borderColor: '#2962ff',
+  showBorder: false,
+  showArhArl: true,
+  arhColor: '#089981',
+  arlColor: '#f23645',
+  showMidnightOpen: true,
+  midnightOpenColor: '#f59e0b',
+};
+
+export const DEFAULT_INDICATOR_COLORS: IndicatorColorSettings = {
+  sma20: '#eab308',
+  sma50: '#f97316',
+  sma200: '#ec4899',
+  ema9: '#22c55e',
+  ema20: '#0ea5e9',
+  ema50: '#3b82f6',
+  bollinger: '#06b6d4',
+  vwap: '#a855f7',
+  rsi14: '#a855f7',
+  macdLine: '#3b82f6',
+  macdSignal: '#f59e0b',
+  stochK: '#3b82f6',
+  stochD: '#f59e0b',
+  atr14: '#06b6d4',
+};
 
 export const DEFAULT_CHART_SETTINGS: ChartSettings = {
   upColor: '#089981',
@@ -24,6 +63,7 @@ export const DEFAULT_CHART_SETTINGS: ChartSettings = {
   wickDownColor: '#f23645',
   showLastPriceLine: true,
   showHighLowLines: false,
+  showPrevCloseLine: false,
   precisionMode: 'auto',
 
   statusShowSymbol: true,
@@ -32,6 +72,7 @@ export const DEFAULT_CHART_SETTINGS: ChartSettings = {
   statusShowBarChange: true,
   statusShowVolume: false,
   statusShowIndicators: true,
+  statusShowIndicatorValues: true,
 
   scaleMode: 'normal',
   scalePosition: 'right',
@@ -45,11 +86,18 @@ export const DEFAULT_CHART_SETTINGS: ChartSettings = {
   barSpacing: 7,
   showSeconds: false,
 
+  bgType: 'solid',
+  customBgColor: '',
+  customBgColor2: '',
   gridMode: 'both',
+  gridColor: '',
   crosshairStyle: 'dashed',
+  crosshairColor: '',
   magnetMode: 'off',
   scaleFontSize: 11,
-  customBgColor: '',
+  scaleTextColor: '',
+  showWatermark: false,
+  showSessionBreaks: false,
 
   confirmClearDrawings: false,
 };
@@ -74,8 +122,19 @@ export interface TerminalState {
   chartType: ChartType;
   showVolume: boolean;
   indicators: IndicatorSettings;
+  indicatorColors: IndicatorColorSettings;
+  asianSessionSettings: AsianSessionSettings;
+
+  // Drawing tools & floating favorites state
+  drawingToolbarOpen: boolean;
   drawingTool: DrawingToolMode;
+  stayInDrawingMode: boolean;
+  drawingsLocked: boolean;
+  drawingsHidden: boolean;
   drawingsBySymbol: Record<string, ChartDrawing[]>;
+  favoriteTools: DrawingToolMode[];
+  favoritesBarOpen: boolean;
+  favoritesBarPos: { x: number; y: number };
 
   // Right-side Watchlist (toggled from top-right)
   watchlistOpen: boolean;
@@ -103,9 +162,23 @@ export interface TerminalState {
   setChartType: (type: ChartType) => void;
   toggleVolume: () => void;
   toggleIndicator: (key: keyof IndicatorSettings) => void;
+  updateIndicatorColors: (patch: Partial<IndicatorColorSettings>) => void;
+  updateAsianSessionSettings: (patch: Partial<AsianSessionSettings>) => void;
+
+  setDrawingToolbarOpen: (open: boolean) => void;
+  toggleDrawingToolbar: () => void;
   setDrawingTool: (tool: DrawingToolMode) => void;
+  toggleStayInDrawingMode: () => void;
+  toggleDrawingsLocked: () => void;
+  toggleDrawingsHidden: () => void;
   addDrawing: (symbolId: string, drawing: ChartDrawing) => void;
+  updateDrawing: (symbolId: string, drawing: ChartDrawing) => void;
+  removeDrawing: (symbolId: string, drawingId: string) => void;
+  undoLastDrawing: (symbolId: string) => void;
   clearDrawings: (symbolId: string) => void;
+  toggleFavoriteTool: (tool: DrawingToolMode) => void;
+  toggleFavoritesBar: () => void;
+  setFavoritesBarPos: (pos: { x: number; y: number }) => void;
 
   setWatchlistOpen: (open: boolean) => void;
   toggleWatchlist: () => void;
@@ -149,13 +222,30 @@ const INITIAL_SETTINGS = {
   showVolume: true,
   indicators: {
     sma20: false,
+    sma50: false,
+    sma200: false,
+    ema9: false,
+    ema20: false,
     ema50: false,
     bollinger: false,
+    vwap: false,
     rsi14: false,
     macd: false,
+    stochastic: false,
+    atr14: false,
+    asianSession: false,
   },
+  indicatorColors: DEFAULT_INDICATOR_COLORS,
+  asianSessionSettings: DEFAULT_ASIAN_SESSION_SETTINGS,
+  drawingToolbarOpen: true,
   drawingTool: 'crosshair' as DrawingToolMode,
+  stayInDrawingMode: false,
+  drawingsLocked: false,
+  drawingsHidden: false,
   drawingsBySymbol: {} as Record<string, ChartDrawing[]>,
+  favoriteTools: ['trendline', 'hline', 'fib', 'rect', 'long'] as DrawingToolMode[],
+  favoritesBarOpen: true,
+  favoritesBarPos: { x: 64, y: 66 },
   watchlistOpen: typeof window !== 'undefined' ? window.innerWidth >= 768 : true,
   watchlistWidth: 310,
   watchlist: DEFAULT_WATCHLIST,
@@ -218,7 +308,25 @@ export const useTerminalStore = create<TerminalState>()(
         set((s) => ({
           indicators: { ...s.indicators, [key]: !s.indicators[key] },
         })),
+      updateIndicatorColors: (patch) =>
+        set((s) => ({
+          indicatorColors: { ...s.indicatorColors, ...patch },
+        })),
+      updateAsianSessionSettings: (patch) =>
+        set((s) => ({
+          asianSessionSettings: { ...s.asianSessionSettings, ...patch },
+        })),
+
+      setDrawingToolbarOpen: () => set({ drawingToolbarOpen: true }),
+      toggleDrawingToolbar: () => set({ drawingToolbarOpen: true }),
       setDrawingTool: (drawingTool) => set({ drawingTool }),
+      toggleStayInDrawingMode: () =>
+        set((s) => ({ stayInDrawingMode: !s.stayInDrawingMode })),
+      toggleDrawingsLocked: () =>
+        set((s) => ({ drawingsLocked: !s.drawingsLocked })),
+      toggleDrawingsHidden: () =>
+        set((s) => ({ drawingsHidden: !s.drawingsHidden })),
+
       addDrawing: (symbolId, drawing) =>
         set((s) => ({
           drawingsBySymbol: {
@@ -226,6 +334,35 @@ export const useTerminalStore = create<TerminalState>()(
             [symbolId]: [...(s.drawingsBySymbol[symbolId] ?? []), drawing],
           },
         })),
+      updateDrawing: (symbolId, drawing) =>
+        set((s) => ({
+          drawingsBySymbol: {
+            ...s.drawingsBySymbol,
+            [symbolId]: (s.drawingsBySymbol[symbolId] ?? []).map((d) =>
+              d.id === drawing.id ? drawing : d
+            ),
+          },
+        })),
+      removeDrawing: (symbolId, drawingId) =>
+        set((s) => ({
+          drawingsBySymbol: {
+            ...s.drawingsBySymbol,
+            [symbolId]: (s.drawingsBySymbol[symbolId] ?? []).filter(
+              (d) => d.id !== drawingId
+            ),
+          },
+        })),
+      undoLastDrawing: (symbolId) =>
+        set((s) => {
+          const arr = s.drawingsBySymbol[symbolId] ?? [];
+          if (arr.length === 0) return s;
+          return {
+            drawingsBySymbol: {
+              ...s.drawingsBySymbol,
+              [symbolId]: arr.slice(0, -1),
+            },
+          };
+        }),
       clearDrawings: (symbolId) =>
         set((s) => ({
           drawingsBySymbol: {
@@ -233,6 +370,20 @@ export const useTerminalStore = create<TerminalState>()(
             [symbolId]: [],
           },
         })),
+      toggleFavoriteTool: (tool) =>
+        set((s) => {
+          const exists = s.favoriteTools.includes(tool);
+          const next = exists
+            ? s.favoriteTools.filter((t) => t !== tool)
+            : [...s.favoriteTools, tool];
+          return {
+            favoriteTools: next,
+            favoritesBarOpen: next.length > 0 ? true : s.favoritesBarOpen,
+          };
+        }),
+      toggleFavoritesBar: () =>
+        set((s) => ({ favoritesBarOpen: !s.favoritesBarOpen })),
+      setFavoritesBarPos: (favoritesBarPos) => set({ favoritesBarPos }),
 
       setWatchlistOpen: (watchlistOpen) => set({ watchlistOpen }),
       toggleWatchlist: () => set((s) => ({ watchlistOpen: !s.watchlistOpen })),
@@ -291,15 +442,44 @@ export const useTerminalStore = create<TerminalState>()(
         set({ newsHeight: Math.min(380, Math.max(130, height)) }),
 
       resetPreferences: () =>
-        set({
+        set((s) => ({
           ...INITIAL_SETTINGS,
           chartSettings: { ...DEFAULT_CHART_SETTINGS },
+          indicatorColors: { ...DEFAULT_INDICATOR_COLORS },
+          asianSessionSettings: { ...DEFAULT_ASIAN_SESSION_SETTINGS },
           watchlist: [...DEFAULT_WATCHLIST],
           pinnedSymbols: [...DEFAULT_PINNED],
-        }),
+          // Preserve user drawings even on preferences reset unless explicitly cleared
+          drawingsBySymbol: s.drawingsBySymbol,
+        })),
     }),
     {
-      name: 'gebeya.terminal.v3',
+      name: 'gebeya.terminal.v4',
+      merge: (persistedState, currentState) => {
+        const persisted = (persistedState ?? {}) as Partial<TerminalState>;
+        return {
+          ...currentState,
+          ...persisted,
+          drawingToolbarOpen: true,
+          chartSettings: {
+            ...currentState.chartSettings,
+            ...(persisted.chartSettings ?? {}),
+          },
+          indicators: {
+            ...currentState.indicators,
+            ...(persisted.indicators ?? {}),
+          },
+          indicatorColors: {
+            ...currentState.indicatorColors,
+            ...(persisted.indicatorColors ?? {}),
+          },
+          asianSessionSettings: {
+            ...currentState.asianSessionSettings,
+            ...(persisted.asianSessionSettings ?? {}),
+          },
+          drawingsBySymbol: persisted.drawingsBySymbol ?? currentState.drawingsBySymbol,
+        };
+      },
     }
   )
 );
