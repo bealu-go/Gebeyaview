@@ -1,0 +1,653 @@
+<!DOCTYPE html>
+<html lang="en" data-theme="dark">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>GEBEYA ገበያ</title>
+<style>
+  :root {
+    --bg: #131722; --pop: #1e222d; --line: #2a2e39;
+    --text: #d1d4dc; --muted: #787b86; --hover: #2a2e39; --rowhover: #1e222d; --sel: #2a2e39;
+    --accent: #2962ff; --up: #089981; --down: #f23645;
+  }
+  :root[data-theme="light"] {
+    --bg: #ffffff; --pop: #ffffff; --line: #e0e3eb;
+    --text: #131722; --muted: #787b86; --hover: #f0f3fa; --rowhover: #f8f9fd; --sel: #e3effd;
+  }
+  * { box-sizing: border-box; }
+  html, body { margin: 0; height: 100%; background: var(--bg); color: var(--text); font-size: 13px;
+    font-family: -apple-system, BlinkMacSystemFont, "Trebuchet MS", Roboto, Ubuntu, sans-serif; }
+  #app { display: flex; flex-direction: column; height: 100%; }
+
+  .top { display: flex; align-items: center; gap: 4px; padding: 0 8px; min-height: 44px; background: var(--bg); border-bottom: 1px solid var(--line); flex-wrap: wrap; }
+  .brand { font-weight: 700; font-size: 15px; letter-spacing: 0.5px; padding: 0 8px; white-space: nowrap; }
+  .brand small { color: var(--muted); font-weight: 400; margin-left: 6px; letter-spacing: 0; }
+  .sep { width: 1px; height: 22px; background: var(--line); margin: 0 6px; }
+  #curName { font-weight: 700; font-size: 14px; padding: 0 8px; white-space: nowrap; }
+  #tfs { display: flex; gap: 2px; flex-wrap: wrap; }
+  .btn { background: transparent; border: none; color: var(--text); padding: 6px 9px; border-radius: 4px; font-size: 13px; cursor: pointer; font-family: inherit; }
+  .btn:hover { background: var(--hover); }
+  .btn.on { color: var(--accent); background: rgba(41,98,255,0.14); }
+  .spacer { flex: 1; }
+  #status { font-size: 12px; color: var(--muted); padding: 0 8px; }
+  #status.ok { color: var(--up); }
+  #status.err { color: var(--down); }
+  .ibtn { width: 36px; height: 36px; display: flex; align-items: center; justify-content: center; border-radius: 6px; border: none; background: transparent; color: var(--muted); cursor: pointer; padding: 0; font-size: 19px; }
+  .ibtn:hover { background: var(--hover); color: var(--text); }
+  .ibtn.on { color: var(--accent); background: rgba(41,98,255,0.14); }
+
+  #main { flex: 1; min-height: 0; display: flex; position: relative; }
+  #chartWrap { flex: 1; min-width: 0; position: relative; }
+  #chart { position: absolute; top: 0; left: 0; right: 0; bottom: 0; }
+  #msg { position: absolute; top: 60px; left: 12px; z-index: 5; color: var(--down); font-size: 14px; }
+  #legend { position: absolute; top: 8px; left: 12px; z-index: 5; pointer-events: none; }
+  .lgTitle { font-weight: 700; font-size: 14px; }
+  .lgTitle span { color: var(--muted); font-weight: 400; margin-left: 6px; }
+  #lgOhlc { margin-top: 4px; font-size: 12px; }
+  #lgOhlc .lb { color: var(--muted); margin-right: 3px; }
+  #lgOhlc .lv { margin-right: 10px; }
+
+  #watch { width: 340px; background: var(--bg); border-left: 1px solid var(--line); display: flex; flex-direction: column; }
+  #watch.collapsed { display: none; }
+  .wHead { display: flex; align-items: center; justify-content: space-between; padding: 8px 8px 8px 14px; font-weight: 700; font-size: 14px; }
+  .wSearch { padding: 0 12px 10px; position: relative; }
+  .wSearch input { width: 100%; padding: 8px 10px; border-radius: 6px; border: 1px solid var(--line); background: var(--bg); color: var(--text); font-size: 13px; outline: none; font-family: inherit; }
+  .wSearch input:focus { border-color: var(--accent); }
+  #results { position: absolute; left: 12px; right: 12px; top: 40px; z-index: 30; background: var(--pop); border: 1px solid var(--line); border-radius: 6px; display: none; max-height: 260px; overflow-y: auto; box-shadow: 0 6px 20px rgba(0,0,0,0.35); }
+  .res { padding: 8px 10px; font-size: 13px; cursor: pointer; display: flex; justify-content: space-between; }
+  .res:hover { background: var(--hover); }
+  .res span { color: var(--muted); font-size: 11px; }
+  .cols, .row { display: flex; align-items: center; padding: 0 8px 0 12px; }
+  .cols { height: 28px; color: var(--muted); font-size: 12px; border-top: 1px solid var(--line); border-bottom: 1px solid var(--line); }
+  .cSym { flex: 1; min-width: 0; display: flex; align-items: center; gap: 8px; }
+  .cLast { width: 84px; text-align: right; }
+  .cChg { width: 70px; text-align: right; }
+  .cPct { width: 64px; text-align: right; }
+  .cDel { width: 22px; text-align: right; }
+  #wlist { flex: 1; overflow-y: auto; }
+  .row { height: 34px; cursor: pointer; }
+  .row:hover { background: var(--rowhover); }
+  .row.active { background: var(--sel); }
+  .badge { width: 20px; height: 20px; border-radius: 50%; display: inline-flex; align-items: center; justify-content: center; font-size: 10px; font-weight: 700; color: #fff; flex: none; }
+  .symName { font-weight: 700; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .up { color: var(--up); }
+  .down { color: var(--down); }
+  .wDel { background: none; border: none; color: var(--muted); font-size: 16px; line-height: 1; cursor: pointer; padding: 0 4px; opacity: 0; }
+  .row:hover .wDel { opacity: 1; }
+  .wDel:hover { color: var(--down); }
+
+  #strip { width: 46px; border-left: 1px solid var(--line); display: flex; flex-direction: column; align-items: center; padding-top: 6px; gap: 4px; background: var(--bg); }
+
+  #modal { position: fixed; top: 0; left: 0; right: 0; bottom: 0; background: rgba(0,0,0,0.55); display: none; align-items: center; justify-content: center; z-index: 50; }
+  #modal.show { display: flex; }
+  .box { background: var(--pop); border: 1px solid var(--line); border-radius: 8px; width: 340px; max-width: 92vw; padding: 18px; box-shadow: 0 10px 40px rgba(0,0,0,0.5); }
+  .box h3 { margin: 0 0 12px 0; font-size: 16px; }
+  .field { display: flex; justify-content: space-between; align-items: center; margin: 12px 0; font-size: 14px; }
+  .field select { background: var(--bg); color: var(--text); border: 1px solid var(--line); border-radius: 6px; padding: 6px; font-family: inherit; }
+  .field input[type=color] { width: 44px; height: 28px; padding: 0; border: 1px solid var(--line); background: none; }
+  .boxBtns { display: flex; justify-content: space-between; margin-top: 18px; }
+  .btn.primary { background: var(--accent); color: #fff; padding: 8px 18px; font-weight: 600; }
+  .btn.primary:hover { background: #1e53e5; }
+  .btn.ghost { border: 1px solid var(--line); padding: 8px 14px; }
+
+  @media (max-width: 700px) {
+    #watch { position: absolute; right: 46px; top: 0; bottom: 0; z-index: 20; width: calc(100vw - 60px); max-width: 340px; box-shadow: -6px 0 20px rgba(0,0,0,0.4); }
+    .cChg { display: none; }
+    .sep { display: none; }
+    .brand small { display: none; }
+    .wDel { opacity: 0.6; }
+  }
+</style>
+</head>
+<body>
+<div id="app">
+  <div class="top">
+    <div class="brand">GEBEYA<small>ገበያ</small></div>
+    <div class="sep"></div>
+    <div id="curName">--</div>
+    <div class="sep"></div>
+    <div id="tfs"></div>
+    <div class="spacer"></div>
+    <div id="status">Loading...</div>
+    <button class="ibtn" id="btnSet" title="Settings">⚙</button>
+  </div>
+  <div id="main">
+    <div id="chartWrap">
+      <div id="chart"></div>
+      <div id="legend">
+        <div class="lgTitle"><b id="lgSym"></b><span id="lgTf"></span></div>
+        <div id="lgOhlc"></div>
+      </div>
+      <div id="msg"></div>
+    </div>
+    <aside id="watch">
+      <div class="wHead">
+        <span>Watchlist</span>
+        <button class="ibtn" id="btnHide" title="Hide watchlist" style="width:28px;height:28px;font-size:18px;">×</button>
+      </div>
+      <div class="wSearch">
+        <input id="addInput" placeholder="Add symbol (SOL, XRP, gold...)" autocomplete="off">
+        <div id="results"></div>
+      </div>
+      <div class="cols">
+        <div class="cSym">Symbol</div>
+        <div class="cLast">Last</div>
+        <div class="cChg">Chg</div>
+        <div class="cPct">Chg%</div>
+        <div class="cDel"></div>
+      </div>
+      <div id="wlist"></div>
+    </aside>
+    <div id="strip">
+      <button class="ibtn" id="btnWatch" title="Watchlist">
+        <svg width="22" height="22" viewBox="0 0 28 28" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"><path d="M10 8h12M10 14h12M10 20h12"/><circle cx="6" cy="8" r="1" fill="currentColor"/><circle cx="6" cy="14" r="1" fill="currentColor"/><circle cx="6" cy="20" r="1" fill="currentColor"/></svg>
+      </button>
+    </div>
+  </div>
+</div>
+
+<div id="modal">
+  <div class="box">
+    <h3>Settings</h3>
+    <div class="field"><label>Theme</label>
+      <select id="sTheme"><option value="dark">Dark</option><option value="light">Light</option></select></div>
+    <div class="field"><label>Chart type</label>
+      <select id="sType"><option value="candles">Candles</option><option value="line">Line</option><option value="area">Area</option></select></div>
+    <div class="field"><label>Up color</label><input type="color" id="sUp"></div>
+    <div class="field"><label>Down color</label><input type="color" id="sDown"></div>
+    <div class="field"><label>Show grid</label><input type="checkbox" id="sGrid"></div>
+    <div class="field"><label>Time zone</label>
+      <select id="sTz">
+        <option value="0">UTC</option>
+        <option value="1">UTC+1</option>
+        <option value="2">UTC+2</option>
+        <option value="3">Ethiopia (UTC+3)</option>
+        <option value="4">UTC+4</option>
+        <option value="-5">New York (UTC-5)</option>
+      </select></div>
+    <div class="boxBtns"><button class="btn ghost" id="sReset">Reset</button><button class="btn primary" id="sClose">Done</button></div>
+  </div>
+</div>
+
+<script src="https://cdn.jsdelivr.net/npm/lightweight-charts@4.1.3/dist/lightweight-charts.standalone.production.js"></script>
+<script>
+  // ---------- Basics ----------
+  var FONT = '-apple-system, BlinkMacSystemFont, "Trebuchet MS", Roboto, Ubuntu, sans-serif';
+  var ALIAS = { PAXGUSDT: 'XAUUSD', BTCUSDT: 'BTCUSD', ETHUSDT: 'ETHUSD' };
+  function label(id) {
+    if (ALIAS[id]) return ALIAS[id];
+    return /USDT$/.test(id) ? id.slice(0, -4) + '/USDT' : id;
+  }
+  var TFS = [['1m','1m'],['5m','5m'],['15m','15m'],['1h','1H'],['4h','4H'],['1d','D'],['1w','W']];
+  function tfLabel(v) {
+    for (var i = 0; i < TFS.length; i++) if (TFS[i][0] === v) return TFS[i][1];
+    return v;
+  }
+
+  function loadJSON(key, def) {
+    try { var v = localStorage.getItem(key); return v ? JSON.parse(v) : def; } catch (e) { return def; }
+  }
+  function saveJSON(key, val) {
+    try { localStorage.setItem(key, JSON.stringify(val)); } catch (e) {}
+  }
+
+  var DEFAULTS = { theme: 'dark', type: 'candles', up: '#089981', down: '#f23645', grid: true, tz: 3 };
+  var settings = Object.assign({}, DEFAULTS, loadJSON('gebeya.settings3', {}));
+  var watchlist = loadJSON('gebeya.watchlist', ['PAXGUSDT', 'BTCUSDT', 'ETHUSDT', 'SOLUSDT', 'BNBUSDT']);
+  if (!Array.isArray(watchlist) || watchlist.length === 0) watchlist = ['PAXGUSDT'];
+  var symbol = loadJSON('gebeya.symbol', watchlist[0]);
+  if (watchlist.indexOf(symbol) < 0) symbol = watchlist[0];
+  var tf = loadJSON('gebeya.tf', '15m');
+  if (!TFS.some(function (t) { return t[0] === tf; })) tf = '15m';
+
+  function precisionFor(p) { return p >= 100 ? 2 : p >= 1 ? 4 : p >= 0.01 ? 5 : 8; }
+  function fmtPrice(p) {
+    var d = precisionFor(p);
+    return p.toLocaleString('en-US', { minimumFractionDigits: d, maximumFractionDigits: d });
+  }
+
+  var chartEl = document.getElementById('chart');
+  var statusEl = document.getElementById('status');
+  var msgEl = document.getElementById('msg');
+
+  // ---------- Chart ----------
+  var chart = LightweightCharts.createChart(chartEl, {
+    width: chartEl.clientWidth,
+    height: chartEl.clientHeight,
+    layout: { background: { type: 'solid', color: '#131722' }, textColor: '#d1d4dc', fontFamily: FONT, fontSize: 12 },
+    timeScale: { timeVisible: true, secondsVisible: false },
+    crosshair: { mode: 0, vertLine: { style: 2, width: 1 }, horzLine: { style: 2, width: 1 } }
+  });
+  new ResizeObserver(function () {
+    chart.applyOptions({ width: chartEl.clientWidth, height: chartEl.clientHeight });
+  }).observe(chartEl);
+
+  var series = null;
+  var candles = [];
+  var timeIndex = {};
+  var hovering = false;
+  var wmColor = 'rgba(255,255,255,0.07)';
+
+  function rebuildIndex() {
+    timeIndex = {};
+    for (var i = 0; i < candles.length; i++) timeIndex[candles[i].time] = i;
+  }
+
+  function applyWatermark() {
+    chart.applyOptions({
+      watermark: { visible: true, fontSize: 52, horzAlign: 'center', vertAlign: 'center', color: wmColor, text: label(symbol) + ', ' + tfLabel(tf) }
+    });
+  }
+
+  function applyTheme() {
+    var dark = settings.theme === 'dark';
+    document.documentElement.setAttribute('data-theme', settings.theme);
+    document.documentElement.style.setProperty('--up', settings.up);
+    document.documentElement.style.setProperty('--down', settings.down);
+    var bg = dark ? '#131722' : '#ffffff';
+    var txt = dark ? '#d1d4dc' : '#131722';
+    var grid = dark ? 'rgba(42,46,57,0.6)' : '#f0f3fa';
+    var line = dark ? '#2a2e39' : '#e0e3eb';
+    var cross = '#758696';
+    var crossLabel = dark ? '#2a2e39' : '#131722';
+    wmColor = dark ? 'rgba(255,255,255,0.07)' : 'rgba(0,0,0,0.06)';
+    chart.applyOptions({
+      layout: { background: { type: 'solid', color: bg }, textColor: txt },
+      grid: { vertLines: { visible: settings.grid, color: grid }, horzLines: { visible: settings.grid, color: grid } },
+      timeScale: { borderColor: line },
+      rightPriceScale: { borderColor: line },
+      crosshair: {
+        vertLine: { color: cross, labelBackgroundColor: crossLabel },
+        horzLine: { color: cross, labelBackgroundColor: crossLabel }
+      }
+    });
+    applyWatermark();
+  }
+
+  function applyPrecision() {
+    if (!series || !candles.length) return;
+    var p = precisionFor(candles[candles.length - 1].close);
+    series.applyOptions({ priceFormat: { type: 'price', precision: p, minMove: Math.pow(10, -p) } });
+  }
+
+  function makeSeries() {
+    if (series) { chart.removeSeries(series); series = null; }
+    if (settings.type === 'candles') {
+      series = chart.addCandlestickSeries({
+        upColor: settings.up, downColor: settings.down,
+        borderUpColor: settings.up, borderDownColor: settings.down,
+        wickUpColor: settings.up, wickDownColor: settings.down
+      });
+    } else if (settings.type === 'line') {
+      series = chart.addLineSeries({ color: '#2962ff', lineWidth: 2 });
+    } else {
+      series = chart.addAreaSeries({ lineColor: '#2962ff', topColor: 'rgba(41,98,255,0.35)', bottomColor: 'rgba(41,98,255,0.02)', lineWidth: 2 });
+    }
+    applyPrecision();
+  }
+
+  function setSeriesData() {
+    if (!series) return;
+    if (settings.type === 'candles') series.setData(candles);
+    else series.setData(candles.map(function (c) { return { time: c.time, value: c.close }; }));
+  }
+
+  function pushCandle(c) {
+    if (!series) return;
+    if (settings.type === 'candles') series.update(c);
+    else series.update({ time: c.time, value: c.close });
+  }
+
+  function setStatus(text, cls) { statusEl.textContent = text; statusEl.className = cls || ''; }
+
+  // ---------- Legend (O H L C like TradingView) ----------
+  var lgOhlc = document.getElementById('lgOhlc');
+
+  function showLegend(i) {
+    var c = candles[i];
+    if (!c) return;
+    var prev = i > 0 ? candles[i - 1].close : c.open;
+    var col = c.close >= prev ? 'var(--up)' : 'var(--down)';
+    var d = precisionFor(c.close);
+    var chg = c.close - prev;
+    var pct = prev ? chg / prev * 100 : 0;
+    var sign = chg >= 0 ? '+' : '';
+    function item(name, v) {
+      return '<span class="lb">' + name + '</span><span class="lv" style="color:' + col + '">' + v.toFixed(d) + '</span>';
+    }
+    lgOhlc.innerHTML = item('O', c.open) + item('H', c.high) + item('L', c.low) + item('C', c.close) +
+      '<span class="lv" style="color:' + col + '">' + sign + chg.toFixed(d) + ' (' + sign + pct.toFixed(2) + '%)</span>';
+  }
+  function showLegendLast() { if (candles.length) showLegend(candles.length - 1); }
+
+  chart.subscribeCrosshairMove(function (p) {
+    if (p && p.time !== undefined && timeIndex[p.time] !== undefined) {
+      hovering = true;
+      showLegend(timeIndex[p.time]);
+    } else {
+      hovering = false;
+      showLegendLast();
+    }
+  });
+
+  // ---------- Live chart data ----------
+  var ws = null;
+  var token = 0;
+
+  function closeWs() { if (ws) { try { ws.close(); } catch (e) {} ws = null; } }
+
+  function connect(my) {
+    var url = 'wss://stream.binance.com:9443/ws/' + symbol.toLowerCase() + '@kline_' + tf;
+    ws = new WebSocket(url);
+    ws.onopen = function () { if (my === token) setStatus('Live', 'ok'); };
+    ws.onmessage = function (ev) {
+      if (my !== token) return;
+      var k = JSON.parse(ev.data).k;
+      var c = { time: Math.floor(k.t / 1000) + settings.tz * 3600, open: +k.o, high: +k.h, low: +k.l, close: +k.c };
+      if (candles.length && candles[candles.length - 1].time === c.time) {
+        candles[candles.length - 1] = c;
+      } else {
+        candles.push(c);
+        timeIndex[c.time] = candles.length - 1;
+      }
+      pushCandle(c);
+      if (!hovering) showLegendLast();
+    };
+    ws.onclose = function () {
+      if (my === token) {
+        setStatus('Reconnecting...');
+        setTimeout(function () { if (my === token) connect(my); }, 3000);
+      }
+    };
+  }
+
+  async function load() {
+    var my = ++token;
+    closeWs();
+    msgEl.textContent = '';
+    setStatus('Loading...');
+    document.getElementById('curName').textContent = label(symbol);
+    document.getElementById('lgSym').textContent = label(symbol);
+    document.getElementById('lgTf').textContent = tfLabel(tf);
+    applyWatermark();
+    try {
+      var r = await fetch('https://api.binance.com/api/v3/klines?symbol=' + symbol + '&interval=' + tf + '&limit=1000');
+      if (!r.ok) throw new Error('HTTP ' + r.status);
+      var d = await r.json();
+      if (my !== token) return;
+      candles = d.map(function (k) {
+        return { time: Math.floor(k[0] / 1000) + settings.tz * 3600, open: +k[1], high: +k[2], low: +k[3], close: +k[4] };
+      });
+      rebuildIndex();
+      applyPrecision();
+      setSeriesData();
+      showLegendLast();
+      chart.timeScale().fitContent();
+      connect(my);
+    } catch (e) {
+      setStatus('Error', 'err');
+      msgEl.textContent = 'Could not load data. Check your internet and refresh the page.';
+    }
+  }
+
+  // ---------- Timeframe buttons ----------
+  function drawTfs() {
+    var tEl = document.getElementById('tfs');
+    tEl.innerHTML = '';
+    TFS.forEach(function (t) {
+      var b = document.createElement('button');
+      b.className = 'btn' + (t[0] === tf ? ' on' : '');
+      b.textContent = t[1];
+      b.onclick = function () { tf = t[0]; saveJSON('gebeya.tf', tf); drawTfs(); load(); };
+      tEl.appendChild(b);
+    });
+  }
+
+  // ---------- Watchlist ----------
+  var wl = {};
+  var wlistEl = document.getElementById('wlist');
+  var watchEl = document.getElementById('watch');
+  var btnWatch = document.getElementById('btnWatch');
+
+  function badgeColor(id) {
+    if (id === 'PAXGUSDT') return '#d4a017';
+    if (id === 'BTCUSDT') return '#f7931a';
+    if (id === 'ETHUSDT') return '#627eea';
+    var h = 0;
+    for (var i = 0; i < id.length; i++) h = (h * 31 + id.charCodeAt(i)) % 360;
+    return 'hsl(' + h + ',55%,42%)';
+  }
+  function badgeText(id) { return id === 'PAXGUSDT' ? 'Au' : id.charAt(0); }
+
+  function mk(tag, cls, text) {
+    var e = document.createElement(tag);
+    if (cls) e.className = cls;
+    if (text !== undefined) e.textContent = text;
+    return e;
+  }
+
+  function renderRows() {
+    wlistEl.innerHTML = '';
+    watchlist.forEach(function (id) {
+      var row = mk('div', 'row' + (id === symbol ? ' active' : ''));
+      row.setAttribute('data-id', id);
+      row.title = id;
+
+      var sym = mk('div', 'cSym');
+      var badge = mk('span', 'badge', badgeText(id));
+      badge.style.background = badgeColor(id);
+      sym.appendChild(badge);
+      sym.appendChild(mk('span', 'symName', label(id)));
+
+      var del = mk('button', 'wDel', '×');
+      del.title = 'Remove';
+      del.onclick = function (e) { e.stopPropagation(); removeSymbol(id); };
+      var delCell = mk('div', 'cDel');
+      delCell.appendChild(del);
+
+      row.appendChild(sym);
+      row.appendChild(mk('div', 'cLast', '--'));
+      row.appendChild(mk('div', 'cChg', '--'));
+      row.appendChild(mk('div', 'cPct', '--'));
+      row.appendChild(delCell);
+      row.onclick = function () { selectSymbol(id); };
+      wlistEl.appendChild(row);
+      updateRow(id);
+    });
+  }
+
+  function updateRow(id) {
+    var row = wlistEl.querySelector('[data-id="' + id + '"]');
+    var v = wl[id];
+    if (!row || !v) return;
+    var d = precisionFor(v.price);
+    var cls = v.pct >= 0 ? 'up' : 'down';
+    var sign = v.pct >= 0 ? '+' : '';
+    row.querySelector('.cLast').textContent = fmtPrice(v.price);
+    var chgEl = row.querySelector('.cChg');
+    chgEl.textContent = sign + v.chg.toFixed(d);
+    chgEl.className = 'cChg ' + cls;
+    var pctEl = row.querySelector('.cPct');
+    pctEl.textContent = sign + v.pct.toFixed(2) + '%';
+    pctEl.className = 'cPct ' + cls;
+  }
+
+  function markActive() {
+    var rows = wlistEl.querySelectorAll('.row');
+    for (var i = 0; i < rows.length; i++) {
+      rows[i].classList.toggle('active', rows[i].getAttribute('data-id') === symbol);
+    }
+  }
+
+  var wws = null;
+  var wtoken = 0;
+
+  async function startWatch() {
+    var my = ++wtoken;
+    if (wws) { try { wws.close(); } catch (e) {} wws = null; }
+    try {
+      var r = await fetch('https://api.binance.com/api/v3/ticker/24hr?symbols=' + encodeURIComponent(JSON.stringify(watchlist)));
+      if (r.ok) {
+        var arr = await r.json();
+        if (my !== wtoken) return;
+        arr.forEach(function (t) {
+          wl[t.symbol] = { price: +t.lastPrice, pct: +t.priceChangePercent, chg: +t.priceChange };
+          updateRow(t.symbol);
+        });
+      }
+    } catch (e) {}
+    if (my !== wtoken) return;
+    var streams = watchlist.map(function (s) { return s.toLowerCase() + '@miniTicker'; }).join('/');
+    wws = new WebSocket('wss://stream.binance.com:9443/stream?streams=' + streams);
+    wws.onmessage = function (ev) {
+      if (my !== wtoken) return;
+      var d = JSON.parse(ev.data).data;
+      if (!d) return;
+      var c = +d.c, o = +d.o;
+      wl[d.s] = { price: c, pct: o ? ((c - o) / o * 100) : 0, chg: c - o };
+      updateRow(d.s);
+    };
+    wws.onclose = function () {
+      if (my === wtoken) setTimeout(function () { if (my === wtoken) startWatch(); }, 3000);
+    };
+  }
+
+  // Show / hide the watchlist panel
+  function setWatchOpen(open) {
+    watchEl.classList.toggle('collapsed', !open);
+    btnWatch.classList.toggle('on', open);
+    saveJSON('gebeya.watchOpen', open);
+  }
+  function isWatchOpen() { return !watchEl.classList.contains('collapsed'); }
+  btnWatch.onclick = function () { setWatchOpen(!isWatchOpen()); };
+  document.getElementById('btnHide').onclick = function () { setWatchOpen(false); };
+
+  function selectSymbol(id) {
+    symbol = id;
+    saveJSON('gebeya.symbol', symbol);
+    markActive();
+    if (window.innerWidth <= 700) setWatchOpen(false);
+    load();
+  }
+
+  function addSymbol(id) {
+    if (watchlist.indexOf(id) < 0) {
+      watchlist.push(id);
+      saveJSON('gebeya.watchlist', watchlist);
+      renderRows();
+      startWatch();
+    }
+    selectSymbol(id);
+  }
+
+  function removeSymbol(id) {
+    if (watchlist.length <= 1) return;
+    watchlist = watchlist.filter(function (s) { return s !== id; });
+    saveJSON('gebeya.watchlist', watchlist);
+    var wasActive = (symbol === id);
+    if (wasActive) symbol = watchlist[0];
+    renderRows();
+    startWatch();
+    if (wasActive) { saveJSON('gebeya.symbol', symbol); load(); }
+  }
+
+  // ---------- Add symbol search ----------
+  var allSymbols = null;
+  var inputEl = document.getElementById('addInput');
+  var resultsEl = document.getElementById('results');
+
+  async function ensureSymbols() {
+    if (allSymbols) return;
+    try {
+      var r = await fetch('https://api.binance.com/api/v3/ticker/price');
+      var a = await r.json();
+      allSymbols = a.map(function (x) { return x.symbol; }).filter(function (s) { return /USDT$/.test(s); });
+    } catch (e) { allSymbols = null; }
+  }
+
+  inputEl.oninput = async function () {
+    var q = inputEl.value.trim().toUpperCase();
+    if (!q) { resultsEl.style.display = 'none'; return; }
+    await ensureSymbols();
+    resultsEl.innerHTML = '';
+    if (!allSymbols) {
+      resultsEl.appendChild(mk('div', 'res', 'Could not load the symbol list'));
+      resultsEl.style.display = 'block';
+      return;
+    }
+    var matches = allSymbols.filter(function (s) {
+      return s.indexOf(q) >= 0 || label(s).toUpperCase().indexOf(q) >= 0;
+    });
+    matches.sort(function (a, b) {
+      var ia = label(a).toUpperCase().indexOf(q), ib = label(b).toUpperCase().indexOf(q);
+      return (ia < 0 ? 99 : ia) - (ib < 0 ? 99 : ib) || a.length - b.length;
+    });
+    matches.slice(0, 8).forEach(function (s) {
+      var d = mk('div', 'res', label(s));
+      d.appendChild(mk('span', '', s));
+      d.onmousedown = function (e) {
+        e.preventDefault();
+        addSymbol(s);
+        inputEl.value = '';
+        resultsEl.style.display = 'none';
+      };
+      resultsEl.appendChild(d);
+    });
+    if (!matches.length) resultsEl.appendChild(mk('div', 'res', 'No match found'));
+    resultsEl.style.display = 'block';
+  };
+  inputEl.onblur = function () { setTimeout(function () { resultsEl.style.display = 'none'; }, 150); };
+
+  // ---------- Settings ----------
+  var modal = document.getElementById('modal');
+  var sTheme = document.getElementById('sTheme');
+  var sType = document.getElementById('sType');
+  var sUp = document.getElementById('sUp');
+  var sDown = document.getElementById('sDown');
+  var sGrid = document.getElementById('sGrid');
+  var sTz = document.getElementById('sTz');
+
+  function fillSettingsUI() {
+    sTheme.value = settings.theme;
+    sType.value = settings.type;
+    sUp.value = settings.up;
+    sDown.value = settings.down;
+    sGrid.checked = settings.grid;
+    sTz.value = String(settings.tz);
+  }
+  function saveSettings() { saveJSON('gebeya.settings3', settings); }
+  function rebuildSeries() { makeSeries(); setSeriesData(); }
+
+  document.getElementById('btnSet').onclick = function () { fillSettingsUI(); modal.classList.add('show'); };
+  document.getElementById('sClose').onclick = function () { modal.classList.remove('show'); };
+  modal.onclick = function (e) { if (e.target === modal) modal.classList.remove('show'); };
+
+  sTheme.onchange = function () { settings.theme = sTheme.value; saveSettings(); applyTheme(); };
+  sType.onchange = function () { settings.type = sType.value; saveSettings(); rebuildSeries(); };
+  sUp.oninput = function () { settings.up = sUp.value; saveSettings(); applyTheme(); if (settings.type === 'candles') rebuildSeries(); showLegendLast(); };
+  sDown.oninput = function () { settings.down = sDown.value; saveSettings(); applyTheme(); if (settings.type === 'candles') rebuildSeries(); showLegendLast(); };
+  sGrid.onchange = function () { settings.grid = sGrid.checked; saveSettings(); applyTheme(); };
+  sTz.onchange = function () { settings.tz = parseInt(sTz.value, 10); saveSettings(); load(); };
+  document.getElementById('sReset').onclick = function () {
+    settings = Object.assign({}, DEFAULTS);
+    saveSettings();
+    fillSettingsUI();
+    applyTheme();
+    rebuildSeries();
+    showLegendLast();
+    load();
+  };
+
+  // ---------- Start ----------
+  var savedOpen = loadJSON('gebeya.watchOpen', null);
+  var startOpen = window.innerWidth > 700 ? (savedOpen === null ? true : savedOpen) : false;
+  setWatchOpen(startOpen);
+  applyTheme();
+  makeSeries();
+  drawTfs();
+  renderRows();
+  startWatch();
+  load();
+</script>
+</body>
+</html>
