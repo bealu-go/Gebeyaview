@@ -513,3 +513,121 @@ export function computeATR(candles: Candle[], period = 14): LinePoint[] {
   }
   return out;
 }
+
+export interface VolumeProfileBin {
+  priceLow: number;
+  priceHigh: number;
+  midPrice: number;
+  upVolume: number;
+  downVolume: number;
+  totalVolume: number;
+  inValueArea: boolean;
+  isPoc: boolean;
+}
+
+export interface VolumeProfileResult {
+  bins: VolumeProfileBin[];
+  pocPrice: number;
+  vahPrice: number;
+  valPrice: number;
+  maxVolume: number;
+  totalVolume: number;
+}
+
+export function computeVolumeProfile(
+  candles: Candle[],
+  binCount = 28,
+  valueAreaPct = 0.7
+): VolumeProfileResult | null {
+  if (candles.length < 2) return null;
+
+  let minP = Infinity;
+  let maxP = -Infinity;
+  for (const c of candles) {
+    if (c.low < minP) minP = c.low;
+    if (c.high > maxP) maxP = c.high;
+  }
+  if (!Number.isFinite(minP) || !Number.isFinite(maxP) || maxP <= minP) {
+    return null;
+  }
+
+  const count = Math.max(8, Math.min(64, Math.round(binCount)));
+  const step = (maxP - minP) / count;
+  const upVols = new Array<number>(count).fill(0);
+  const downVols = new Array<number>(count).fill(0);
+
+  for (const c of candles) {
+    const vol = Math.max(0, c.volume);
+    if (vol <= 0) continue;
+    const isBull = c.close >= c.open;
+    const lowIdx = Math.max(0, Math.min(count - 1, Math.floor((c.low - minP) / step)));
+    const highIdx = Math.max(0, Math.min(count - 1, Math.floor((c.high - minP) / step)));
+    const span = Math.max(1, highIdx - lowIdx + 1);
+    const share = vol / span;
+    for (let b = lowIdx; b <= highIdx; b++) {
+      if (isBull) upVols[b] += share;
+      else downVols[b] += share;
+    }
+  }
+
+  const totals = upVols.map((u, i) => u + downVols[i]);
+  const totalVolume = totals.reduce((a, b) => a + b, 0);
+  if (totalVolume <= 0) return null;
+
+  let pocIdx = 0;
+  let maxVolume = 0;
+  for (let i = 0; i < count; i++) {
+    if (totals[i] > maxVolume) {
+      maxVolume = totals[i];
+      pocIdx = i;
+    }
+  }
+
+  const targetVa = totalVolume * valueAreaPct;
+  const inVa = new Array<boolean>(count).fill(false);
+  inVa[pocIdx] = true;
+  let captured = totals[pocIdx];
+  let lo = pocIdx;
+  let hi = pocIdx;
+
+  while (captured < targetVa && (lo > 0 || hi < count - 1)) {
+    const belowVol = lo > 0 ? totals[lo - 1] : -1;
+    const aboveVol = hi < count - 1 ? totals[hi + 1] : -1;
+    if (aboveVol >= belowVol && hi < count - 1) {
+      hi++;
+      inVa[hi] = true;
+      captured += totals[hi];
+    } else if (lo > 0) {
+      lo--;
+      inVa[lo] = true;
+      captured += totals[lo];
+    } else {
+      break;
+    }
+  }
+
+  const bins: VolumeProfileBin[] = [];
+  for (let i = 0; i < count; i++) {
+    const priceLow = minP + i * step;
+    const priceHigh = priceLow + step;
+    bins.push({
+      priceLow,
+      priceHigh,
+      midPrice: (priceLow + priceHigh) / 2,
+      upVolume: upVols[i],
+      downVolume: downVols[i],
+      totalVolume: totals[i],
+      inValueArea: inVa[i],
+      isPoc: i === pocIdx,
+    });
+  }
+
+  return {
+    bins,
+    pocPrice: bins[pocIdx].midPrice,
+    vahPrice: bins[hi].priceHigh,
+    valPrice: bins[lo].priceLow,
+    maxVolume,
+    totalVolume,
+  };
+}

@@ -1,0 +1,356 @@
+import React, { useEffect } from 'react';
+import {
+  Activity,
+  Bell,
+  Eye,
+  EyeOff,
+  Layers,
+  Lock,
+  Settings,
+  Trash2,
+  TrendingUp,
+  Unlock,
+  X,
+} from 'lucide-react';
+import { useTerminalStore } from '../../store/useTerminalStore';
+import { IndicatorSettings } from '../../types/market';
+import { Button } from '../ui/Button';
+import { ToggleSwitch } from '../ui/ToggleSwitch';
+
+interface ObjectTreeModalProps {
+  open: boolean;
+  symbolId: string;
+  symbolLabel: string;
+  onClose: () => void;
+  onOpenSettingsTab: (tab: 'indicators' | 'asian' | 'trading') => void;
+}
+
+const INDICATOR_LABELS: Record<keyof IndicatorSettings, string> = {
+  sma20: 'SMA (20)',
+  sma50: 'SMA (50)',
+  sma200: 'SMA (200)',
+  ema9: 'EMA (9)',
+  ema20: 'EMA (20)',
+  ema50: 'EMA (50)',
+  wma20: 'WMA (20)',
+  hma20: 'HMA (20)',
+  bollinger: 'Bollinger Bands (20, 2)',
+  keltner: 'Keltner Channel (20)',
+  donchian: 'Donchian Channel (20)',
+  vwap: 'VWAP',
+  psar: 'Parabolic SAR',
+  supertrend: 'Supertrend (10, 3)',
+  pivots: 'Pivot Points',
+  rsi14: 'RSI (14)',
+  macd: 'MACD (12, 26, 9)',
+  stochastic: 'Stochastic (14, 3)',
+  cci20: 'CCI (20)',
+  williamsR: 'Williams %R (14)',
+  atr14: 'ATR (14)',
+  obv: 'OBV',
+  ao: 'Awesome Oscillator',
+  asianSession: 'Asian Session Settings by - Gebeyaview',
+  volumeProfile: 'Visible Range Volume Profile',
+  sessionVolumeProfile: 'Session Volume Profile',
+};
+
+export const ObjectTreeModal: React.FC<ObjectTreeModalProps> = ({
+  open,
+  symbolId,
+  symbolLabel,
+  onClose,
+  onOpenSettingsTab,
+}) => {
+  const {
+    drawingsBySymbol,
+    drawingsHidden,
+    toggleDrawingsHidden,
+    updateDrawing,
+    removeDrawing,
+    clearDrawings,
+    indicators,
+    indicatorsHidden,
+    toggleIndicatorsHidden,
+    toggleIndicator,
+    resetAllIndicators,
+    alerts,
+    updateAlert,
+    removeAlert,
+    positions,
+    positionsHidden,
+    togglePositionsHidden,
+    closePosition,
+  } = useTerminalStore();
+
+  useEffect(() => {
+    if (!open) return;
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') onClose();
+    };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, [open, onClose]);
+
+  if (!open) return null;
+
+  const drawings = drawingsBySymbol[symbolId] ?? [];
+  const activeIndicators = (Object.keys(indicators) as (keyof IndicatorSettings)[]).filter(
+    (k) => indicators[k]
+  );
+  const symbolAlerts = alerts.filter((a) => a.symbolId === symbolId);
+  const symbolPositions = positions.filter((p) => p.symbolId === symbolId);
+
+  return (
+    <div
+      role="dialog"
+      aria-modal="true"
+      aria-label="Object tree"
+      className="fixed inset-0 z-[90] glass-backdrop flex items-center justify-center p-3 sm:p-5"
+      onClick={(e) => {
+        if (e.target === e.currentTarget) onClose();
+      }}
+    >
+      <div
+        className="w-full max-w-[540px] max-h-[84vh] rounded-[var(--radius-lg)] glass-modal flex flex-col overflow-hidden"
+        onClick={(e) => e.stopPropagation()}
+      >
+        <div className="px-4 py-3 border-b border-[var(--border-subtle)] flex items-center justify-between">
+          <div className="flex items-center gap-2">
+            <Layers className="w-4 h-4 text-[var(--color-accent)]" />
+            <h2 className="text-[15px] font-semibold text-[var(--text-primary)] m-0">
+              Object tree · {symbolLabel}
+            </h2>
+          </div>
+          <Button size="xs" onClick={onClose} aria-label="Close object tree">
+            <X className="w-4 h-4" />
+          </Button>
+        </div>
+
+        <div className="flex-1 overflow-y-auto p-4 space-y-4 text-[13px]">
+          {/* Active Indicators */}
+          <div className="space-y-1.5">
+            <div className="flex items-center justify-between text-[12px] font-semibold text-[var(--text-muted)]">
+              <span className="flex items-center gap-1.5">
+                <Activity className="w-3.5 h-3.5" />
+                <span>Indicators ({activeIndicators.length})</span>
+              </span>
+              <div className="flex items-center gap-2.5">
+                <button
+                  type="button"
+                  onClick={toggleIndicatorsHidden}
+                  className="hover:text-[var(--text-primary)] cursor-pointer flex items-center gap-1"
+                >
+                  {indicatorsHidden ? <EyeOff className="w-3.5 h-3.5" /> : <Eye className="w-3.5 h-3.5" />}
+                  <span>{indicatorsHidden ? 'Hidden' : 'Visible'}</span>
+                </button>
+                {activeIndicators.length > 0 && (
+                  <button
+                    type="button"
+                    onClick={resetAllIndicators}
+                    className="hover:text-[var(--color-bear)] cursor-pointer"
+                  >
+                    Clear all
+                  </button>
+                )}
+              </div>
+            </div>
+
+            {activeIndicators.length === 0 ? (
+              <div className="px-3 py-2.5 rounded-[var(--radius-sm)] bg-[var(--bg-elevated)]/40 text-[var(--text-muted)] text-[12.5px]">
+                No indicators active on this chart.
+              </div>
+            ) : (
+              <div className="space-y-1.5">
+                {activeIndicators.map((key) => (
+                  <div
+                    key={key}
+                    className="px-3 py-2.5 rounded-[var(--radius-sm)] bg-[var(--bg-elevated)]/65 border border-[var(--border-subtle)] flex items-center justify-between gap-2"
+                  >
+                    <span className={indicatorsHidden ? 'opacity-50 line-through' : ''}>
+                      {INDICATOR_LABELS[key]}
+                    </span>
+                    <div className="flex items-center gap-1.5">
+                      <button
+                        type="button"
+                        title="Settings"
+                        onClick={() => {
+                          onOpenSettingsTab(key === 'asianSession' ? 'asian' : 'indicators');
+                          onClose();
+                        }}
+                        className="p-1.5 rounded hover:bg-[var(--bg-hover)] text-[var(--text-secondary)] cursor-pointer"
+                      >
+                        <Settings className="w-4 h-4" />
+                      </button>
+                      <button
+                        type="button"
+                        title="Remove indicator"
+                        onClick={() => toggleIndicator(key)}
+                        className="p-1.5 rounded hover:bg-[var(--color-bear-soft)] text-[var(--text-muted)] hover:text-[var(--color-bear)] cursor-pointer"
+                      >
+                        <Trash2 className="w-4 h-4" />
+                      </button>
+                    </div>
+                  </div>
+                ))}
+              </div>
+            )}
+          </div>
+
+          {/* Drawings */}
+          <div className="space-y-1.5">
+            <div className="flex items-center justify-between text-[12px] font-semibold text-[var(--text-muted)]">
+              <span>Drawings ({drawings.length})</span>
+              <div className="flex items-center gap-2.5">
+                <button
+                  type="button"
+                  onClick={toggleDrawingsHidden}
+                  className="hover:text-[var(--text-primary)] cursor-pointer flex items-center gap-1"
+                >
+                  {drawingsHidden ? <EyeOff className="w-3.5 h-3.5" /> : <Eye className="w-3.5 h-3.5" />}
+                  <span>{drawingsHidden ? 'Hidden' : 'Visible'}</span>
+                </button>
+                {drawings.length > 0 && (
+                  <button
+                    type="button"
+                    onClick={() => clearDrawings(symbolId)}
+                    className="hover:text-[var(--color-bear)] cursor-pointer"
+                  >
+                    Clear all
+                  </button>
+                )}
+              </div>
+            </div>
+
+            {drawings.length === 0 ? (
+              <div className="px-3 py-2.5 rounded-[var(--radius-sm)] bg-[var(--bg-elevated)]/40 text-[var(--text-muted)] text-[12.5px]">
+                No drawings on {symbolLabel}.
+              </div>
+            ) : (
+              <div className="space-y-1.5">
+                {drawings.map((d, idx) => (
+                  <div
+                    key={d.id}
+                    className="px-3 py-2.5 rounded-[var(--radius-sm)] bg-[var(--bg-elevated)]/65 border border-[var(--border-subtle)] flex items-center justify-between gap-2"
+                  >
+                    <div className="flex items-center gap-2 min-w-0">
+                      <span
+                        className="w-3 h-3 rounded-full shrink-0"
+                        style={{ backgroundColor: d.color }}
+                      />
+                      <span className="truncate capitalize">
+                        {d.type.replace(/_/g, ' ')} #{idx + 1}
+                        {'label' in d && d.label ? ` · ${d.label}` : ''}
+                        {'text' in d && d.text ? ` · "${d.text.slice(0, 20)}"` : ''}
+                      </span>
+                    </div>
+                    <div className="flex items-center gap-1 shrink-0">
+                      <button
+                        type="button"
+                        title={d.locked ? 'Unlock' : 'Lock'}
+                        onClick={() =>
+                          updateDrawing(symbolId, { ...d, locked: !d.locked })
+                        }
+                        className="p-1.5 rounded hover:bg-[var(--bg-hover)] text-[var(--text-secondary)] cursor-pointer"
+                      >
+                        {d.locked ? <Lock className="w-4 h-4" /> : <Unlock className="w-4 h-4" />}
+                      </button>
+                      <button
+                        type="button"
+                        title="Remove drawing"
+                        onClick={() => removeDrawing(symbolId, d.id)}
+                        className="p-1.5 rounded hover:bg-[var(--color-bear-soft)] text-[var(--text-muted)] hover:text-[var(--color-bear)] cursor-pointer"
+                      >
+                        <Trash2 className="w-4 h-4" />
+                      </button>
+                    </div>
+                  </div>
+                ))}
+              </div>
+            )}
+          </div>
+
+          {/* Alerts */}
+          {symbolAlerts.length > 0 && (
+            <div className="space-y-1.5">
+              <div className="flex items-center gap-1.5 text-[12px] font-semibold text-[var(--text-muted)]">
+                <Bell className="w-3.5 h-3.5" />
+                <span>Alerts ({symbolAlerts.length})</span>
+              </div>
+              <div className="space-y-1.5">
+                {symbolAlerts.map((al) => (
+                  <div
+                    key={al.id}
+                    className="px-3 py-2.5 rounded-[var(--radius-sm)] bg-[var(--bg-elevated)]/65 border border-[var(--border-subtle)] flex items-center justify-between gap-2"
+                  >
+                    <span className="truncate">{al.name}</span>
+                    <div className="flex items-center gap-2 shrink-0">
+                      <ToggleSwitch
+                        size="sm"
+                        ariaLabel={`Toggle alert ${al.name}`}
+                        checked={al.active}
+                        onChange={(active) => updateAlert({ ...al, active })}
+                      />
+                      <button
+                        type="button"
+                        onClick={() => removeAlert(al.id)}
+                        className="p-1.5 rounded hover:bg-[var(--color-bear-soft)] text-[var(--text-muted)] hover:text-[var(--color-bear)] cursor-pointer"
+                      >
+                        <Trash2 className="w-4 h-4" />
+                      </button>
+                    </div>
+                  </div>
+                ))}
+              </div>
+            </div>
+          )}
+
+          {/* Paper Positions */}
+          {symbolPositions.length > 0 && (
+            <div className="space-y-1.5">
+              <div className="flex items-center justify-between text-[12px] font-semibold text-[var(--text-muted)]">
+                <span className="flex items-center gap-1.5">
+                  <TrendingUp className="w-3.5 h-3.5" />
+                  <span>Positions ({symbolPositions.length})</span>
+                </span>
+                <button
+                  type="button"
+                  onClick={togglePositionsHidden}
+                  className="hover:text-[var(--text-primary)] cursor-pointer flex items-center gap-1"
+                >
+                  {positionsHidden ? <EyeOff className="w-3.5 h-3.5" /> : <Eye className="w-3.5 h-3.5" />}
+                  <span>{positionsHidden ? 'Hidden' : 'Visible'}</span>
+                </button>
+              </div>
+              <div className="space-y-1.5">
+                {symbolPositions.map((p) => (
+                  <div
+                    key={p.id}
+                    className="px-3 py-2.5 rounded-[var(--radius-sm)] bg-[var(--bg-elevated)]/65 border border-[var(--border-subtle)] flex items-center justify-between gap-2"
+                  >
+                    <span className="font-mono-num">
+                      <span
+                        className={`font-semibold mr-1.5 ${
+                          p.side === 'long' ? 'text-[var(--color-bull)]' : 'text-[var(--color-bear)]'
+                        }`}
+                      >
+                        {p.side.toUpperCase()} {p.size}
+                      </span>
+                      @ {p.entryPrice.toFixed(2)}
+                    </span>
+                    <button
+                      type="button"
+                      onClick={() => closePosition(p.id)}
+                      className="text-[12.5px] font-medium text-[var(--color-bear)] hover:underline cursor-pointer"
+                    >
+                      Close
+                    </button>
+                  </div>
+                ))}
+              </div>
+            </div>
+          )}
+        </div>
+      </div>
+    </div>
+  );
+};

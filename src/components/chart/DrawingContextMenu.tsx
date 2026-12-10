@@ -37,21 +37,29 @@ export const DrawingContextMenu: React.FC<DrawingContextMenuProps> = ({
 }) => {
   useEffect(() => {
     const onDown = () => onClose();
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') onClose();
+    };
     window.addEventListener('pointerdown', onDown);
-    return () => window.removeEventListener('pointerdown', onDown);
+    window.addEventListener('keydown', onKey);
+    return () => {
+      window.removeEventListener('pointerdown', onDown);
+      window.removeEventListener('keydown', onKey);
+    };
   }, [onClose]);
 
-  const left = Math.max(8, Math.min(window.innerWidth - 190, x));
-  const top = Math.max(8, Math.min(window.innerHeight - 230, y));
+  const left = Math.max(8, Math.min(window.innerWidth - 220, x));
+  const top = Math.max(8, Math.min(window.innerHeight - 270, y));
 
   const itemCls =
-    'w-full px-3 py-1.5 flex items-center gap-2 text-[12px] text-left text-[var(--text-primary)] hover:bg-[var(--bg-hover)] cursor-pointer';
+    'w-full px-3 py-1.5 flex items-center justify-between gap-3 text-[13px] text-left text-[var(--text-primary)] hover:bg-[var(--bg-hover)] cursor-pointer transition-colors';
 
   return (
     <div
       style={{ left, top }}
       onPointerDown={(e) => e.stopPropagation()}
-      className="gebeya-drawing-ui fixed z-[75] w-44 rounded-[var(--radius-md)] bg-[var(--bg-popover)] border border-[var(--border-subtle)] shadow-[var(--shadow-popover)] py-1"
+      onContextMenu={(e) => e.preventDefault()}
+      className="gebeya-drawing-ui fixed z-[85] w-52 rounded-[var(--radius-md)] glass-menu py-1.5 select-none"
     >
       <button
         type="button"
@@ -61,8 +69,10 @@ export const DrawingContextMenu: React.FC<DrawingContextMenuProps> = ({
         }}
         className={itemCls}
       >
-        <Settings className="w-3.5 h-3.5 text-[var(--text-secondary)]" />
-        <span>Settings...</span>
+        <span className="flex items-center gap-2.5">
+          <Settings className="w-3.5 h-3.5 text-[var(--text-secondary)]" />
+          <span>Settings...</span>
+        </span>
       </button>
       <button
         type="button"
@@ -72,12 +82,14 @@ export const DrawingContextMenu: React.FC<DrawingContextMenuProps> = ({
         }}
         className={itemCls}
       >
-        {drawing.locked ? (
-          <Unlock className="w-3.5 h-3.5 text-[var(--text-secondary)]" />
-        ) : (
-          <Lock className="w-3.5 h-3.5 text-[var(--text-secondary)]" />
-        )}
-        <span>{drawing.locked ? 'Unlock' : 'Lock Position'}</span>
+        <span className="flex items-center gap-2.5">
+          {drawing.locked ? (
+            <Unlock className="w-3.5 h-3.5 text-[var(--text-secondary)]" />
+          ) : (
+            <Lock className="w-3.5 h-3.5 text-[var(--text-secondary)]" />
+          )}
+          <span>{drawing.locked ? 'Unlock' : 'Lock'}</span>
+        </span>
       </button>
       <div className="my-1 border-t border-[var(--border-subtle)]" />
       <button
@@ -88,8 +100,10 @@ export const DrawingContextMenu: React.FC<DrawingContextMenuProps> = ({
         }}
         className={itemCls}
       >
-        <ArrowUp className="w-3.5 h-3.5 text-[var(--text-secondary)]" />
-        <span>Bring to Front</span>
+        <span className="flex items-center gap-2.5">
+          <ArrowUp className="w-3.5 h-3.5 text-[var(--text-secondary)]" />
+          <span>Bring to front</span>
+        </span>
       </button>
       <button
         type="button"
@@ -99,8 +113,10 @@ export const DrawingContextMenu: React.FC<DrawingContextMenuProps> = ({
         }}
         className={itemCls}
       >
-        <ArrowDown className="w-3.5 h-3.5 text-[var(--text-secondary)]" />
-        <span>Send to Back</span>
+        <span className="flex items-center gap-2.5">
+          <ArrowDown className="w-3.5 h-3.5 text-[var(--text-secondary)]" />
+          <span>Send to back</span>
+        </span>
       </button>
       <button
         type="button"
@@ -110,8 +126,10 @@ export const DrawingContextMenu: React.FC<DrawingContextMenuProps> = ({
         }}
         className={itemCls}
       >
-        <Copy className="w-3.5 h-3.5 text-[var(--text-secondary)]" />
-        <span>Clone Drawing</span>
+        <span className="flex items-center gap-2.5">
+          <Copy className="w-3.5 h-3.5 text-[var(--text-secondary)]" />
+          <span>Clone</span>
+        </span>
       </button>
       <div className="my-1 border-t border-[var(--border-subtle)]" />
       <button
@@ -120,10 +138,13 @@ export const DrawingContextMenu: React.FC<DrawingContextMenuProps> = ({
           onDelete();
           onClose();
         }}
-        className="w-full px-3 py-1.5 flex items-center gap-2 text-[12px] text-left text-[var(--color-bear)] hover:bg-[var(--color-bear)]/15 cursor-pointer"
+        className="w-full px-3 py-1.5 flex items-center justify-between gap-3 text-[13px] text-left text-[var(--color-bear)] hover:bg-[var(--color-bear)]/15 cursor-pointer transition-colors"
       >
-        <Trash2 className="w-3.5 h-3.5" />
-        <span>Remove</span>
+        <span className="flex items-center gap-2.5">
+          <Trash2 className="w-3.5 h-3.5" />
+          <span>Remove</span>
+        </span>
+        <span className="text-[11px] font-mono-num text-[var(--text-muted)]">Del</span>
       </button>
     </div>
   );

@@ -1,6 +1,6 @@
 export type ThemeMode = 'dark' | 'light';
 export type LanguageCode = 'en' | 'am';
-export type Timeframe = '1s' | '5s' | '15s' | '1m' | '5m' | '15m' | '1h' | '4h' | '1d' | '1w';
+export type Timeframe = '1s' | '5s' | '15s' | '1m' | '5m' | '15m' | '30m' | '1h' | '2h' | '4h' | '1d' | '1w';
 export type ChartType =
   | 'candles'
   | 'hollow'
@@ -17,6 +17,22 @@ export type ProviderId = 'binance' | 'ethiopia-local';
 
 export type AssetClass = 'Crypto' | 'Commodities' | 'Forex' | 'Indices' | 'Stocks';
 export type MarketSector = 'Precious Metals' | 'Layer 1' | 'Major Pairs' | 'Equities';
+
+export interface UserAccount {
+  id: string;
+  username: string;
+  email: string;
+  displayName: string;
+  avatarColor: string;
+  plan: 'Basic' | 'Pro' | 'Plus';
+  bio: string;
+  joinedAt: number;
+  followers: number;
+  following: number;
+  ideasCount: number;
+  scriptsCount: number;
+  passwordHash: string;
+}
 
 export interface Instrument {
   id: string;
@@ -78,6 +94,25 @@ export type FeedStatus =
   | 'low-bandwidth'
   | 'reconnecting'
   | 'offline';
+
+export type FeedSourceType = 'live' | 'delayed' | 'historical' | 'simulated';
+
+export interface FeedProvenance {
+  sourceType: FeedSourceType;
+  providerLabel: string;
+  fallbackReason?: string;
+  fetchedAt: number;
+  candleCount: number;
+}
+
+export interface AggTradeItem {
+  id: number;
+  price: number;
+  qty: number;
+  quoteQty: number;
+  time: number;
+  isBuyerMaker: boolean; // true = seller-aggressor (hit bid), false = buyer-aggressor (lifted ask)
+}
 
 export type PriceScaleModeType = 'normal' | 'log' | 'percentage' | 'indexed100';
 export type ScalePosition = 'right' | 'left';
@@ -247,6 +282,8 @@ export interface IndicatorSettings {
   obv: boolean;
   ao: boolean;
   asianSession: boolean;
+  volumeProfile: boolean;
+  sessionVolumeProfile: boolean;
 }
 
 export type IndicatorPlotType = 'line' | 'histogram' | 'area' | 'circles';
@@ -518,7 +555,7 @@ export interface DrawingTemplate {
   style: DrawingStyleProps;
 }
 
-export type AlertConditionType = 'price' | 'indicator' | 'drawing' | 'strategy';
+export type AlertConditionType = 'price' | 'pct_change' | 'volume' | 'indicator' | 'drawing' | 'strategy';
 export type AlertOperator =
   | 'cross_above'
   | 'cross_below'
@@ -539,6 +576,7 @@ export interface PriceAlert {
   value: number;
   value2?: number;
   indicatorKey?: keyof IndicatorSettings;
+  drawingId?: string;
   frequency: AlertFrequency;
   durationMonths: 1 | 2 | 0; // 0 = unlimited
   notifyPopup: boolean;
@@ -549,7 +587,19 @@ export interface PriceAlert {
   active: boolean;
   triggeredCount: number;
   lastTriggeredAt?: number;
+  lastBarTime?: number;
   createdAt: number;
+}
+
+export interface AlertHistoryEntry {
+  id: string;
+  alertId: string;
+  symbolId: string;
+  alertName: string;
+  triggerValue: number;
+  message: string;
+  triggeredAt: number;
+  webhookStatus?: string;
 }
 
 export interface SimulatedPosition {
@@ -561,6 +611,19 @@ export interface SimulatedPosition {
   tpPrice?: number;
   slPrice?: number;
   openedAt: number;
+}
+
+export interface ReplayTrade {
+  id: string;
+  symbolId: string;
+  side: 'long' | 'short';
+  size: number;
+  entryTime: number;
+  entryPrice: number;
+  exitTime?: number;
+  exitPrice?: number;
+  commissionPaid: number;
+  realizedPnl?: number;
 }
 
 export interface CustomChartEvent {
@@ -598,11 +661,11 @@ export interface ScreenerPreset {
   minRsi?: number;
   maxRsi?: number;
   minChangePct?: number;
-  sortBy: 'symbol' | 'price' | 'changePct24h' | 'volume24h' | 'rsi';
+  sortBy: 'symbol' | 'price' | 'changePct24h' | 'volume24h' | 'rsi' | 'rvol';
   sortDir: 'asc' | 'desc';
 }
 
-export type SplitLayoutMode = '1x1' | '2x1' | '1x2' | '2x2';
+export type SplitLayoutMode = '1x1' | '2x1' | '1x2' | '2x2' | '3x2';
 
 export interface ForexFactoryEvent {
   id: string;

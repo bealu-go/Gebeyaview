@@ -1,9 +1,10 @@
-import React, { useState } from 'react';
+import React, { useCallback, useEffect, useRef, useState } from 'react';
 import {
   ArrowDown,
   ArrowUp,
+  ChevronDown,
   Lock,
-  Save,
+  RotateCcw,
   Trash2,
   Unlock,
   X,
@@ -13,13 +14,14 @@ import { useTerminalStore } from '../../store/useTerminalStore';
 import {
   ChartDrawing,
   DrawingStyleProps,
-  LineStyleMode,
   MarkerEndStyle,
   Timeframe,
 } from '../../types/market';
 import { Button } from '../ui/Button';
+import { Checkbox } from '../ui/Checkbox';
 import { ColorPickerPopover } from '../ui/ColorPickerPopover';
 import { Select } from '../ui/Select';
+import { StrokeStylePicker, StrokeWidthPicker } from '../ui/StrokeControls';
 
 interface DrawingObjectModalProps {
   drawing: ChartDrawing;
@@ -29,6 +31,38 @@ interface DrawingObjectModalProps {
 }
 
 type ObjTab = 'style' | 'text' | 'coords' | 'visibility';
+
+function epochToLocalInput(epochSec: number): string {
+  if (!Number.isFinite(epochSec)) return '';
+  const d = new Date(epochSec * 1000);
+  const pad = (n: number) => String(n).padStart(2, '0');
+  return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}T${pad(
+    d.getHours()
+  )}:${pad(d.getMinutes())}`;
+}
+
+function localInputToEpoch(val: string, fallback: number): number {
+  if (!val) return fallback;
+  const ms = new Date(val).getTime();
+  if (!Number.isFinite(ms)) return fallback;
+  return Math.floor(ms / 1000);
+}
+
+const SectionHeading: React.FC<{ children: React.ReactNode }> = ({ children }) => (
+  <div className="pt-2 pb-1 text-[11px] font-semibold uppercase tracking-wider text-[var(--text-muted)]">
+    {children}
+  </div>
+);
+
+const PropRow: React.FC<{ label: string; children: React.ReactNode }> = ({
+  label,
+  children,
+}) => (
+  <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 py-2">
+    <span className="text-[13px] font-medium text-[var(--text-primary)]">{label}</span>
+    <div className="flex items-center gap-2 flex-wrap sm:justify-end">{children}</div>
+  </div>
+);
 
 export const DrawingObjectModal: React.FC<DrawingObjectModalProps> = ({
   drawing,
@@ -45,7 +79,48 @@ export const DrawingObjectModal: React.FC<DrawingObjectModalProps> = ({
   } = useTerminalStore();
 
   const [tab, setTab] = useState<ObjTab>('style');
+  const [tplOpen, setTplOpen] = useState(false);
   const [tplName, setTplName] = useState('');
+  const snapshotRef = useRef<ChartDrawing | null>(null);
+  const tplMenuRef = useRef<HTMLDivElement>(null);
+
+  useEffect(() => {
+    snapshotRef.current = JSON.parse(JSON.stringify(drawing)) as ChartDrawing;
+    // Capture initial snapshot only when modal opens for this drawing id
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [drawing.id]);
+
+  const handleCancel = useCallback(() => {
+    if (snapshotRef.current) {
+      updateDrawing(symbolId, snapshotRef.current);
+      snapshotRef.current = null;
+    }
+    onClose();
+  }, [symbolId, updateDrawing, onClose]);
+
+  const handleOk = useCallback(() => {
+    snapshotRef.current = null;
+    onClose();
+  }, [onClose]);
+
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') handleCancel();
+    };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, [handleCancel]);
+
+  useEffect(() => {
+    if (!tplOpen) return;
+    const onDown = (e: PointerEvent) => {
+      if (tplMenuRef.current && !tplMenuRef.current.contains(e.target as Node)) {
+        setTplOpen(false);
+      }
+    };
+    document.addEventListener('pointerdown', onDown);
+    return () => document.removeEventListener('pointerdown', onDown);
+  }, [tplOpen]);
 
   const patch = (next: Partial<ChartDrawing>) => {
     updateDrawing(symbolId, { ...drawing, ...next } as ChartDrawing);
@@ -85,9 +160,34 @@ export const DrawingObjectModal: React.FC<DrawingObjectModalProps> = ({
     showStats: d.showStats,
   });
 
-  const handleSaveTemplate = () => {
-    const clean = tplName.trim();
-    if (!clean) return;
+  const handleResetDefaults = () => {
+    patch({
+      color: drawing.type === 'fib' ? '#787b86' : '#2962ff',
+      opacity: 100,
+      lineWidth: 1.5,
+      lineStyle: 'solid',
+      startMarker: 'none',
+      endMarker: 'none',
+      extendLeft: false,
+      extendRight: false,
+      fillVisible: true,
+      fillColor: undefined,
+      fillOpacity: 15,
+      borderVisible: true,
+      borderColor: undefined,
+      borderWidth: undefined,
+      borderStyle: undefined,
+      showPriceLabels: true,
+      showStats: true,
+      fontSize: 12,
+      bold: false,
+      italic: false,
+    });
+  };
+
+  const handleSaveTemplate = (e: React.FormEvent) => {
+    e.preventDefault();
+    const clean = tplName.trim() || `${drawing.type} preset`;
     saveDrawingTemplate({
       id: `dtpl-${Date.now()}`,
       name: clean,
@@ -96,6 +196,46 @@ export const DrawingObjectModal: React.FC<DrawingObjectModalProps> = ({
     });
     setTplName('');
   };
+
+  const isPosition = drawing.type === 'long' || drawing.type === 'short';
+  const isTextOnly =
+    drawing.type === 'text' || drawing.type === 'callout' || drawing.type === 'emoji';
+  const isLineLike =
+    drawing.type === 'trendline' ||
+    drawing.type === 'ray' ||
+    drawing.type === 'extended' ||
+    drawing.type === 'infoline' ||
+    drawing.type === 'trendangle' ||
+    drawing.type === 'hline' ||
+    drawing.type === 'hray' ||
+    drawing.type === 'vline' ||
+    drawing.type === 'crossline' ||
+    drawing.type === 'arrow' ||
+    drawing.type === 'path' ||
+    drawing.type === 'anchored_vwap';
+  const isFibLike =
+    drawing.type === 'fib' ||
+    drawing.type === 'fibext' ||
+    drawing.type === 'fibtime' ||
+    drawing.type === 'fibspeed' ||
+    drawing.type === 'fibfan' ||
+    drawing.type === 'fibchannel' ||
+    drawing.type === 'fibarc' ||
+    drawing.type === 'fibspiral';
+  const hasFillArea =
+    !isLineLike &&
+    !isTextOnly &&
+    !isPosition;
+  const hasBorderShape =
+    drawing.type === 'rect' ||
+    drawing.type === 'rect90' ||
+    drawing.type === 'ellipse' ||
+    drawing.type === 'triangle' ||
+    drawing.type === 'range' ||
+    drawing.type === 'pricerange' ||
+    drawing.type === 'daterange' ||
+    drawing.type === 'gannbox' ||
+    drawing.type === 'gannsquare';
 
   const visMode: 'all' | 'current' | 'custom' =
     drawing.visibleIntervals === 'current'
@@ -109,56 +249,58 @@ export const DrawingObjectModal: React.FC<DrawingObjectModalProps> = ({
       role="dialog"
       aria-modal="true"
       aria-label="Drawing object properties"
-      className="gebeya-drawing-ui fixed inset-0 z-[70] bg-black/55 flex items-center justify-center p-3 touch-none"
+      className="gebeya-drawing-ui fixed inset-0 z-[95] glass-backdrop flex items-center justify-center p-2 sm:p-4 touch-none"
       onClick={(e) => {
-        if (e.target === e.currentTarget) onClose();
+        if (e.target === e.currentTarget) handleCancel();
       }}
     >
       <div
-        className="w-full max-w-[460px] max-h-[84vh] rounded-[var(--radius-lg)] bg-[var(--bg-popover)] border border-[var(--border-subtle)] shadow-[var(--shadow-modal)] flex flex-col overflow-hidden touch-auto"
+        className="w-full max-w-[490px] max-h-[86vh] rounded-[var(--radius-lg)] glass-modal flex flex-col overflow-hidden touch-auto"
         onClick={(e) => e.stopPropagation()}
       >
-        <div className="px-4 py-2.5 border-b border-[var(--border-subtle)] flex items-center justify-between">
-          <div className="flex items-center gap-2">
-            <span className="text-[13px] font-semibold text-[var(--text-primary)] capitalize">
-              {drawing.type.replace(/_/g, ' ')} Settings
-            </span>
+        {/* Header */}
+        <div className="px-4 py-3 border-b border-[var(--border-subtle)] flex items-center justify-between gap-2 shrink-0">
+          <div className="flex items-center gap-2.5 min-w-0">
+            <h2 className="text-[15px] font-semibold text-[var(--text-primary)] capitalize m-0 truncate">
+              {drawing.type.replace(/_/g, ' ')}
+            </h2>
             <button
               type="button"
               onClick={() => patch({ locked: !drawing.locked })}
               title={drawing.locked ? 'Unlock drawing' : 'Lock drawing position'}
-              className={`px-1.5 py-0.5 rounded text-[10px] flex items-center gap-1 cursor-pointer ${
+              className={`px-2 py-0.5 rounded-[5px] text-[11.5px] font-medium inline-flex items-center gap-1 cursor-pointer transition-colors ${
                 drawing.locked
-                  ? 'bg-[var(--color-accent-soft)] text-[var(--color-accent)]'
-                  : 'bg-[var(--bg-elevated)] text-[var(--text-secondary)]'
+                  ? 'bg-[#f59e0b]/15 text-[#f59e0b]'
+                  : 'bg-[var(--bg-elevated)] text-[var(--text-secondary)] hover:text-[var(--text-primary)]'
               }`}
             >
               {drawing.locked ? <Lock className="w-3 h-3" /> : <Unlock className="w-3 h-3" />}
               <span>{drawing.locked ? 'Locked' : 'Unlocked'}</span>
             </button>
           </div>
-          <Button size="xs" onClick={onClose} aria-label="Close properties">
+          <Button size="xs" onClick={handleCancel} aria-label="Close properties">
             <X className="w-4 h-4" />
           </Button>
         </div>
 
-        <div className="flex border-b border-[var(--border-subtle)] px-3 pt-1.5 gap-1 bg-[var(--bg-elevated)]">
+        {/* Pill Tabs matching TradingView */}
+        <div className="px-3 py-2 border-b border-[var(--border-subtle)] flex items-center gap-1 bg-[var(--bg-elevated)]/45 overflow-x-auto no-scrollbar shrink-0">
           {(
             [
               { id: 'style', label: 'Style' },
               { id: 'text', label: 'Text' },
               { id: 'coords', label: 'Coordinates' },
-              { id: 'visibility', label: 'Visibility & Order' },
+              { id: 'visibility', label: 'Visibility' },
             ] as const
           ).map((tItem) => (
             <button
               key={tItem.id}
               type="button"
               onClick={() => setTab(tItem.id)}
-              className={`px-2.5 py-1.5 text-[11px] font-medium rounded-t-[var(--radius-sm)] cursor-pointer transition-colors ${
+              className={`px-3 py-1.5 text-[12.5px] font-medium whitespace-nowrap rounded-[6px] cursor-pointer transition-colors ${
                 tab === tItem.id
-                  ? 'bg-[var(--bg-popover)] text-[var(--color-accent)] border-b-2 border-[var(--color-accent)]'
-                  : 'text-[var(--text-secondary)] hover:text-[var(--text-primary)]'
+                  ? 'bg-[var(--bg-active)] text-[var(--text-primary)] shadow-xs'
+                  : 'text-[var(--text-secondary)] hover:text-[var(--text-primary)] hover:bg-[var(--bg-hover)]'
               }`}
             >
               {tItem.label}
@@ -166,298 +308,249 @@ export const DrawingObjectModal: React.FC<DrawingObjectModalProps> = ({
           ))}
         </div>
 
-        <div className="flex-1 overflow-y-auto p-4 space-y-3 text-[12px]">
+        {/* Body */}
+        <div className="flex-1 overflow-y-auto overscroll-contain px-4 py-3 divide-y divide-[var(--border-subtle)]/45">
           {tab === 'style' && (
             <>
-              <div className="flex items-center justify-between gap-2">
-                <span className="text-[var(--text-primary)]">Line color & opacity</span>
-                <div className="flex items-center gap-2">
+              <div className="pb-2">
+                <SectionHeading>{isPosition ? 'Position & Risk' : 'Stroke & Color'}</SectionHeading>
+                <PropRow label={isPosition ? 'Accent / Target color' : 'Color & Opacity'}>
                   <ColorPickerPopover
-                    ariaLabel="Line color"
+                    ariaLabel="Drawing line color"
                     value={drawing.color}
-                    presetCategory="drawing"
+                    opacity={drawing.opacity ?? 100}
+                    onOpacityChange={(opacity) => patch({ opacity })}
                     onChange={(color) => patch({ color })}
                   />
-                  <input
-                    type="range"
-                    min={10}
-                    max={100}
-                    value={drawing.opacity ?? 100}
-                    onChange={(e) => patch({ opacity: Number(e.target.value) })}
-                    className="w-20 accent-[var(--color-accent)]"
-                  />
-                  <span className="font-mono-num text-[11px] w-8 text-right">
+                  <span className="font-mono-num text-[12px] text-[var(--text-secondary)] w-10 text-right">
                     {drawing.opacity ?? 100}%
                   </span>
-                </div>
-              </div>
+                </PropRow>
 
-              <div className="flex items-center justify-between gap-2">
-                <span className="text-[var(--text-primary)]">Thickness & style</span>
-                <div className="flex items-center gap-2">
-                  <input
-                    type="number"
-                    min={1}
-                    max={20}
-                    value={drawing.lineWidth ?? 1.5}
-                    onChange={(e) =>
-                      patch({ lineWidth: Math.max(1, Math.min(20, Number(e.target.value) || 1)) })
-                    }
-                    className="w-14 h-7 px-1.5 rounded-[var(--radius-sm)] bg-[var(--bg-input)] border border-[var(--border-default)] font-mono-num text-[12px]"
-                  />
-                  <Select
-                    aria-label="Line style"
-                    value={drawing.lineStyle ?? 'solid'}
-                    onChange={(e) => patch({ lineStyle: e.target.value as LineStyleMode })}
-                    options={[
-                      { value: 'solid', label: 'Solid' },
-                      { value: 'dashed', label: 'Dashed' },
-                      { value: 'dotted', label: 'Dotted' },
-                      { value: 'dashdot', label: 'Dash-dot' },
-                    ]}
-                    className="w-28"
-                  />
-                </div>
-              </div>
-
-              <div className="flex items-center justify-between gap-2">
-                <span className="text-[var(--text-primary)]">Start / End markers</span>
-                <div className="flex items-center gap-1.5">
-                  <Select
-                    aria-label="Start marker"
-                    value={drawing.startMarker ?? 'none'}
-                    onChange={(e) => patch({ startMarker: e.target.value as MarkerEndStyle })}
-                    options={[
-                      { value: 'none', label: 'None' },
-                      { value: 'arrow', label: 'Arrow' },
-                      { value: 'circle', label: 'Circle' },
-                      { value: 'square', label: 'Square' },
-                      { value: 'cross', label: 'Cross' },
-                    ]}
-                    className="w-24"
-                  />
-                  <Select
-                    aria-label="End marker"
-                    value={drawing.endMarker ?? 'none'}
-                    onChange={(e) => patch({ endMarker: e.target.value as MarkerEndStyle })}
-                    options={[
-                      { value: 'none', label: 'None' },
-                      { value: 'arrow', label: 'Arrow' },
-                      { value: 'circle', label: 'Circle' },
-                      { value: 'square', label: 'Square' },
-                      { value: 'cross', label: 'Cross' },
-                    ]}
-                    className="w-24"
-                  />
-                </div>
-              </div>
-
-              <div className="flex items-center justify-between gap-2">
-                <span className="text-[var(--text-primary)]">Extend lines (Rays)</span>
-                <div className="flex items-center gap-3">
-                  <label className="flex items-center gap-1.5 cursor-pointer">
-                    <input
-                      type="checkbox"
-                      checked={Boolean(drawing.extendLeft)}
-                      onChange={(e) => patch({ extendLeft: e.target.checked })}
-                      className="accent-[var(--color-accent)]"
+                {!isTextOnly && (
+                  <PropRow label="Thickness & Line style">
+                    <StrokeWidthPicker
+                      value={drawing.lineWidth ?? 1.5}
+                      onChange={(lineWidth) => patch({ lineWidth })}
                     />
-                    <span className="text-[11px]">Left</span>
-                  </label>
-                  <label className="flex items-center gap-1.5 cursor-pointer">
-                    <input
-                      type="checkbox"
-                      checked={Boolean(drawing.extendRight)}
-                      onChange={(e) => patch({ extendRight: e.target.checked })}
-                      className="accent-[var(--color-accent)]"
+                    <StrokeStylePicker
+                      value={drawing.lineStyle ?? 'solid'}
+                      onChange={(lineStyle) => patch({ lineStyle })}
                     />
-                    <span className="text-[11px]">Right</span>
-                  </label>
-                </div>
+                  </PropRow>
+                )}
               </div>
 
-              <div className="flex items-center justify-between gap-2">
-                <span className="text-[var(--text-primary)]">Fill / Background</span>
-                <div className="flex items-center gap-2">
-                  <input
-                    type="checkbox"
-                    checked={drawing.fillVisible !== false}
-                    onChange={(e) => patch({ fillVisible: e.target.checked })}
-                    className="accent-[var(--color-accent)]"
-                  />
-                  <ColorPickerPopover
-                    ariaLabel="Fill color"
-                    value={drawing.fillColor ?? drawing.color}
-                    presetCategory="drawing"
-                    onChange={(fillColor) => patch({ fillColor })}
-                  />
-                  <input
-                    type="range"
-                    min={0}
-                    max={80}
-                    value={drawing.fillOpacity ?? 15}
-                    onChange={(e) => patch({ fillOpacity: Number(e.target.value) })}
-                    className="w-16 accent-[var(--color-accent)]"
-                  />
-                </div>
-              </div>
+              {(isLineLike || isFibLike) && (
+                <div className="py-2">
+                  <SectionHeading>Markers & Extensions</SectionHeading>
+                  {isLineLike && (
+                    <PropRow label="Start / End markers">
+                      <Select
+                        aria-label="Start marker"
+                        value={drawing.startMarker ?? 'none'}
+                        onValueChange={(v) => patch({ startMarker: v as MarkerEndStyle })}
+                        options={[
+                          { value: 'none', label: 'Normal' },
+                          { value: 'arrow', label: 'Arrow' },
+                          { value: 'circle', label: 'Circle' },
+                          { value: 'square', label: 'Square' },
+                          { value: 'cross', label: 'Cross' },
+                        ]}
+                        className="w-28"
+                      />
+                      <Select
+                        aria-label="End marker"
+                        value={drawing.endMarker ?? 'none'}
+                        onValueChange={(v) => patch({ endMarker: v as MarkerEndStyle })}
+                        options={[
+                          { value: 'none', label: 'Normal' },
+                          { value: 'arrow', label: 'Arrow' },
+                          { value: 'circle', label: 'Circle' },
+                          { value: 'square', label: 'Square' },
+                          { value: 'cross', label: 'Cross' },
+                        ]}
+                        className="w-28"
+                      />
+                    </PropRow>
+                  )}
 
-              <div className="flex items-center justify-between gap-2">
-                <span className="text-[var(--text-primary)]">Border (Shapes)</span>
-                <div className="flex items-center gap-1.5">
-                  <input
-                    type="checkbox"
-                    checked={drawing.borderVisible !== false}
-                    onChange={(e) => patch({ borderVisible: e.target.checked })}
-                    className="accent-[var(--color-accent)]"
-                  />
-                  <ColorPickerPopover
-                    ariaLabel="Border color"
-                    value={drawing.borderColor ?? drawing.color}
-                    presetCategory="drawing"
-                    onChange={(borderColor) => patch({ borderColor })}
-                  />
-                  <input
-                    type="number"
-                    min={1}
-                    max={10}
-                    value={drawing.borderWidth ?? drawing.lineWidth ?? 1.5}
-                    onChange={(e) => patch({ borderWidth: Number(e.target.value) || 1 })}
-                    className="w-12 h-6 px-1 rounded bg-[var(--bg-input)] border border-[var(--border-default)] font-mono-num text-[11px]"
-                  />
+                  <PropRow label="Extend lines">
+                    <div className="flex items-center gap-4">
+                      <Checkbox
+                        label="Extend left"
+                        checked={Boolean(drawing.extendLeft)}
+                        onChange={(extendLeft) => patch({ extendLeft })}
+                      />
+                      <Checkbox
+                        label="Extend right"
+                        checked={Boolean(drawing.extendRight)}
+                        onChange={(extendRight) => patch({ extendRight })}
+                      />
+                    </div>
+                  </PropRow>
                 </div>
-              </div>
+              )}
 
-              <div className="flex items-center justify-between gap-2">
-                <span className="text-[var(--text-primary)]">Show price labels & stats</span>
-                <div className="flex items-center gap-3">
-                  <label className="flex items-center gap-1 cursor-pointer">
-                    <input
-                      type="checkbox"
+              {hasFillArea && (
+                <div className="py-2">
+                  <SectionHeading>Fill & Background</SectionHeading>
+                  <PropRow label="Background fill">
+                    <Checkbox
+                      ariaLabel="Show background fill"
+                      checked={drawing.fillVisible !== false}
+                      onChange={(fillVisible) => patch({ fillVisible })}
+                    />
+                    <ColorPickerPopover
+                      ariaLabel="Fill color"
+                      value={drawing.fillColor ?? drawing.color}
+                      opacity={drawing.fillOpacity ?? 15}
+                      onOpacityChange={(fillOpacity) => patch({ fillOpacity })}
+                      onChange={(fillColor) => patch({ fillColor })}
+                    />
+                    <span className="font-mono-num text-[12px] text-[var(--text-secondary)] w-10 text-right">
+                      {drawing.fillOpacity ?? 15}%
+                    </span>
+                  </PropRow>
+                </div>
+              )}
+
+              {hasBorderShape && (
+                <div className="py-2">
+                  <SectionHeading>Border</SectionHeading>
+                  <PropRow label="Shape border">
+                    <Checkbox
+                      ariaLabel="Show shape border"
+                      checked={drawing.borderVisible !== false}
+                      onChange={(borderVisible) => patch({ borderVisible })}
+                    />
+                    <ColorPickerPopover
+                      ariaLabel="Border color"
+                      value={drawing.borderColor ?? drawing.color}
+                      onChange={(borderColor) => patch({ borderColor })}
+                    />
+                    <StrokeWidthPicker
+                      ariaLabel="Border thickness"
+                      value={drawing.borderWidth ?? drawing.lineWidth ?? 1.5}
+                      onChange={(borderWidth) => patch({ borderWidth })}
+                    />
+                  </PropRow>
+                </div>
+              )}
+
+              <div className="pt-2">
+                <SectionHeading>Labels & Readouts</SectionHeading>
+                <PropRow label="Display on chart">
+                  <div className="flex items-center gap-4">
+                    <Checkbox
+                      label="Prices / Levels"
                       checked={drawing.showPriceLabels !== false}
-                      onChange={(e) => patch({ showPriceLabels: e.target.checked })}
-                      className="accent-[var(--color-accent)]"
+                      onChange={(showPriceLabels) => patch({ showPriceLabels })}
                     />
-                    <span className="text-[11px]">Prices</span>
-                  </label>
-                  <label className="flex items-center gap-1 cursor-pointer">
-                    <input
-                      type="checkbox"
+                    <Checkbox
+                      label={isPosition ? 'Risk/Reward stats' : 'Middle / Stats'}
                       checked={drawing.showStats !== false}
-                      onChange={(e) => patch({ showStats: e.target.checked })}
-                      className="accent-[var(--color-accent)]"
+                      onChange={(showStats) => patch({ showStats })}
                     />
-                    <span className="text-[11px]">Stats</span>
-                  </label>
-                </div>
+                  </div>
+                </PropRow>
               </div>
             </>
           )}
 
           {tab === 'text' && (
             <>
-              {(drawing.type === 'text' ||
-                drawing.type === 'callout' ||
-                drawing.type === 'emoji') && (
-                <div>
-                  <div className="text-[11px] text-[var(--text-muted)] mb-1">Text content</div>
+              <div className="pb-2 space-y-2">
+                <SectionHeading>Content</SectionHeading>
+                {(drawing.type === 'text' ||
+                  drawing.type === 'callout' ||
+                  drawing.type === 'emoji') ? (
                   <textarea
                     rows={3}
                     value={drawing.text}
                     onChange={(e) => patch({ text: e.target.value })}
-                    className="w-full p-2 rounded-[var(--radius-sm)] bg-[var(--bg-input)] border border-[var(--border-default)] text-[12px]"
+                    placeholder="Enter chart note..."
+                    className="w-full p-2.5 rounded-[var(--radius-sm)] bg-[var(--bg-input)] border border-[var(--border-default)] text-[13px] text-[var(--text-primary)] focus:outline-none focus:border-[var(--color-accent)]"
                   />
-                </div>
-              )}
-
-              {(drawing.type === 'hline' ||
-                drawing.type === 'hray' ||
-                drawing.type === 'vline' ||
-                drawing.type === 'crossline' ||
-                drawing.type === 'pricelabel' ||
-                drawing.type === 'pricenote' ||
-                drawing.type === 'anchored_vwap') && (
-                <div>
-                  <div className="text-[11px] text-[var(--text-muted)] mb-1">Optional label</div>
+                ) : (
                   <input
-                    value={drawing.label ?? ''}
-                    onChange={(e) => patch({ label: e.target.value })}
-                    placeholder="Label text..."
-                    className="w-full h-8 px-2 rounded-[var(--radius-sm)] bg-[var(--bg-input)] border border-[var(--border-default)] text-[12px]"
+                    value={'label' in drawing ? drawing.label ?? '' : ''}
+                    disabled={!('label' in drawing || drawing.type === 'hline' || drawing.type === 'trendline')}
+                    onChange={(e) => patch({ label: e.target.value } as Partial<ChartDrawing>)}
+                    placeholder="Optional line label..."
+                    className="w-full h-9 px-3 rounded-[var(--radius-sm)] bg-[var(--bg-input)] border border-[var(--border-default)] text-[13px] text-[var(--text-primary)] focus:outline-none focus:border-[var(--color-accent)] disabled:opacity-50"
                   />
-                </div>
-              )}
+                )}
+              </div>
 
-              <div className="flex items-center justify-between gap-2">
-                <span>Text color & font size</span>
-                <div className="flex items-center gap-2">
+              <div className="py-2">
+                <SectionHeading>Typography</SectionHeading>
+                <PropRow label="Font color & size">
                   <ColorPickerPopover
                     ariaLabel="Text color"
                     value={drawing.textColor ?? '#ffffff'}
-                    presetCategory="drawing"
                     onChange={(textColor) => patch({ textColor })}
                   />
-                  <input
-                    type="number"
-                    min={9}
-                    max={36}
-                    value={drawing.fontSize ?? 11}
-                    onChange={(e) =>
-                      patch({ fontSize: Math.max(9, Math.min(36, Number(e.target.value) || 11)) })
-                    }
-                    className="w-14 h-7 px-1.5 rounded bg-[var(--bg-input)] border border-[var(--border-default)] font-mono-num"
+                  <Select
+                    aria-label="Font size"
+                    value={String(drawing.fontSize ?? 12)}
+                    onValueChange={(v) => patch({ fontSize: Number(v) })}
+                    options={[10, 11, 12, 14, 16, 18, 20, 24, 28].map((sz) => ({
+                      value: String(sz),
+                      label: `${sz} px`,
+                    }))}
+                    className="w-24"
                   />
                   <button
                     type="button"
+                    aria-label="Bold"
                     onClick={() => patch({ bold: !drawing.bold })}
-                    className={`w-7 h-7 rounded font-bold cursor-pointer ${
+                    className={`w-8 h-8 rounded-[var(--radius-sm)] font-bold text-[13px] cursor-pointer transition-colors ${
                       drawing.bold
-                        ? 'bg-[var(--color-accent-soft)] text-[var(--color-accent)]'
-                        : 'bg-[var(--bg-elevated)]'
+                        ? 'bg-[var(--color-accent)] text-white'
+                        : 'bg-[var(--bg-input)] border border-[var(--border-default)] text-[var(--text-secondary)] hover:text-[var(--text-primary)]'
                     }`}
                   >
                     B
                   </button>
                   <button
                     type="button"
+                    aria-label="Italic"
                     onClick={() => patch({ italic: !drawing.italic })}
-                    className={`w-7 h-7 rounded italic cursor-pointer ${
+                    className={`w-8 h-8 rounded-[var(--radius-sm)] italic text-[13px] cursor-pointer transition-colors ${
                       drawing.italic
-                        ? 'bg-[var(--color-accent-soft)] text-[var(--color-accent)]'
-                        : 'bg-[var(--bg-elevated)]'
+                        ? 'bg-[var(--color-accent)] text-white'
+                        : 'bg-[var(--bg-input)] border border-[var(--border-default)] text-[var(--text-secondary)] hover:text-[var(--text-primary)]'
                     }`}
                   >
                     I
                   </button>
-                </div>
-              </div>
+                </PropRow>
 
-              <div className="flex items-center justify-between gap-2">
-                <span>Label background</span>
-                <div className="flex items-center gap-2">
-                  <input
-                    type="checkbox"
+                <PropRow label="Background">
+                  <Checkbox
+                    ariaLabel="Show label background"
                     checked={drawing.labelBgVisible !== false}
-                    onChange={(e) => patch({ labelBgVisible: e.target.checked })}
-                    className="accent-[var(--color-accent)]"
+                    onChange={(labelBgVisible) => patch({ labelBgVisible })}
                   />
                   <ColorPickerPopover
                     ariaLabel="Label background color"
                     value={drawing.labelBgColor ?? '#1e2534'}
-                    presetCategory="canvas"
+                    opacity={drawing.labelBgOpacity ?? 85}
+                    onOpacityChange={(labelBgOpacity) => patch({ labelBgOpacity })}
                     onChange={(labelBgColor) => patch({ labelBgColor })}
                   />
-                </div>
+                </PropRow>
               </div>
 
-              <div className="flex items-center justify-between gap-2">
-                <span>Alignment (V / H)</span>
-                <div className="flex items-center gap-1.5">
+              <div className="pt-2">
+                <SectionHeading>Alignment</SectionHeading>
+                <PropRow label="Text alignment">
                   <Select
-                    aria-label="Vertical align"
+                    aria-label="Vertical alignment"
                     value={drawing.alignV ?? 'middle'}
-                    onChange={(e) =>
-                      patch({ alignV: e.target.value as 'top' | 'middle' | 'bottom' })
+                    onValueChange={(v) =>
+                      patch({ alignV: v as 'top' | 'middle' | 'bottom' })
                     }
                     options={[
                       { value: 'top', label: 'Top' },
@@ -467,10 +560,10 @@ export const DrawingObjectModal: React.FC<DrawingObjectModalProps> = ({
                     className="w-24"
                   />
                   <Select
-                    aria-label="Horizontal align"
+                    aria-label="Horizontal alignment"
                     value={drawing.alignH ?? 'center'}
-                    onChange={(e) =>
-                      patch({ alignH: e.target.value as 'left' | 'center' | 'right' })
+                    onValueChange={(v) =>
+                      patch({ alignH: v as 'left' | 'center' | 'right' })
                     }
                     options={[
                       { value: 'left', label: 'Left' },
@@ -479,17 +572,18 @@ export const DrawingObjectModal: React.FC<DrawingObjectModalProps> = ({
                     ]}
                     className="w-24"
                   />
-                </div>
+                </PropRow>
               </div>
             </>
           )}
 
           {tab === 'coords' && (
-            <div className="space-y-2.5">
+            <div className="space-y-3 pb-2">
+              <SectionHeading>Anchor Coordinates</SectionHeading>
               {'p1' in drawing && (
-                <div className="grid grid-cols-2 gap-2">
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
                   <label className="space-y-1">
-                    <span className="text-[11px] text-[var(--text-muted)]">Price #1</span>
+                    <span className="text-[12px] text-[var(--text-secondary)]">Price #1</span>
                     <input
                       type="number"
                       step="any"
@@ -499,28 +593,32 @@ export const DrawingObjectModal: React.FC<DrawingObjectModalProps> = ({
                           p1: { ...drawing.p1, price: Number(e.target.value) || 0 },
                         })
                       }
-                      className="w-full h-7 px-2 rounded bg-[var(--bg-input)] border border-[var(--border-default)] font-mono-num"
+                      className="w-full h-9 px-2.5 rounded-[var(--radius-sm)] bg-[var(--bg-input)] border border-[var(--border-default)] font-mono-num text-[13px] focus:outline-none focus:border-[var(--color-accent)]"
                     />
                   </label>
                   <label className="space-y-1">
-                    <span className="text-[11px] text-[var(--text-muted)]">Timestamp #1 (UTC)</span>
+                    <span className="text-[12px] text-[var(--text-secondary)]">Date / Time #1</span>
                     <input
-                      type="number"
-                      value={drawing.p1.time}
+                      type="datetime-local"
+                      value={epochToLocalInput(drawing.p1.time)}
                       onChange={(e) =>
                         patch({
-                          p1: { ...drawing.p1, time: Number(e.target.value) || drawing.p1.time },
+                          p1: {
+                            ...drawing.p1,
+                            time: localInputToEpoch(e.target.value, drawing.p1.time),
+                          },
                         })
                       }
-                      className="w-full h-7 px-2 rounded bg-[var(--bg-input)] border border-[var(--border-default)] font-mono-num"
+                      className="w-full h-9 px-2.5 rounded-[var(--radius-sm)] bg-[var(--bg-input)] border border-[var(--border-default)] font-mono-num text-[12.5px] focus:outline-none focus:border-[var(--color-accent)]"
                     />
                   </label>
                 </div>
               )}
+
               {'p2' in drawing && drawing.p2 && (
-                <div className="grid grid-cols-2 gap-2">
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
                   <label className="space-y-1">
-                    <span className="text-[11px] text-[var(--text-muted)]">Price #2</span>
+                    <span className="text-[12px] text-[var(--text-secondary)]">Price #2</span>
                     <input
                       type="number"
                       step="any"
@@ -530,64 +628,147 @@ export const DrawingObjectModal: React.FC<DrawingObjectModalProps> = ({
                           p2: { ...drawing.p2!, price: Number(e.target.value) || 0 },
                         })
                       }
-                      className="w-full h-7 px-2 rounded bg-[var(--bg-input)] border border-[var(--border-default)] font-mono-num"
+                      className="w-full h-9 px-2.5 rounded-[var(--radius-sm)] bg-[var(--bg-input)] border border-[var(--border-default)] font-mono-num text-[13px] focus:outline-none focus:border-[var(--color-accent)]"
                     />
                   </label>
                   <label className="space-y-1">
-                    <span className="text-[11px] text-[var(--text-muted)]">Timestamp #2 (UTC)</span>
+                    <span className="text-[12px] text-[var(--text-secondary)]">Date / Time #2</span>
                     <input
-                      type="number"
-                      value={drawing.p2.time}
+                      type="datetime-local"
+                      value={epochToLocalInput(drawing.p2.time)}
                       onChange={(e) =>
                         patch({
-                          p2: { ...drawing.p2!, time: Number(e.target.value) || drawing.p2!.time },
+                          p2: {
+                            ...drawing.p2!,
+                            time: localInputToEpoch(e.target.value, drawing.p2!.time),
+                          },
                         })
                       }
-                      className="w-full h-7 px-2 rounded bg-[var(--bg-input)] border border-[var(--border-default)] font-mono-num"
+                      className="w-full h-9 px-2.5 rounded-[var(--radius-sm)] bg-[var(--bg-input)] border border-[var(--border-default)] font-mono-num text-[12.5px] focus:outline-none focus:border-[var(--color-accent)]"
                     />
                   </label>
                 </div>
               )}
-              {'entry' in drawing && (
-                <div className="grid grid-cols-3 gap-2">
+
+              {'p3' in drawing && drawing.p3 && (
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
                   <label className="space-y-1">
-                    <span className="text-[11px] text-[var(--text-muted)]">Entry</span>
+                    <span className="text-[12px] text-[var(--text-secondary)]">Price #3</span>
                     <input
                       type="number"
                       step="any"
-                      value={drawing.entry.price}
+                      value={drawing.p3.price}
                       onChange={(e) =>
                         patch({
-                          entry: { ...drawing.entry, price: Number(e.target.value) || 0 },
+                          p3: { ...drawing.p3, price: Number(e.target.value) || 0 },
                         })
                       }
-                      className="w-full h-7 px-2 rounded bg-[var(--bg-input)] border border-[var(--border-default)] font-mono-num"
+                      className="w-full h-9 px-2.5 rounded-[var(--radius-sm)] bg-[var(--bg-input)] border border-[var(--border-default)] font-mono-num text-[13px] focus:outline-none focus:border-[var(--color-accent)]"
                     />
                   </label>
                   <label className="space-y-1">
-                    <span className="text-[11px] text-[var(--text-muted)]">Take Profit</span>
+                    <span className="text-[12px] text-[var(--text-secondary)]">Date / Time #3</span>
                     <input
-                      type="number"
-                      step="any"
-                      value={drawing.tpPrice}
+                      type="datetime-local"
+                      value={epochToLocalInput(drawing.p3.time)}
                       onChange={(e) =>
-                        patch({ tpPrice: Number(e.target.value) || 0 })
+                        patch({
+                          p3: {
+                            ...drawing.p3,
+                            time: localInputToEpoch(e.target.value, drawing.p3.time),
+                          },
+                        })
                       }
-                      className="w-full h-7 px-2 rounded bg-[var(--bg-input)] border border-[var(--border-default)] font-mono-num"
+                      className="w-full h-9 px-2.5 rounded-[var(--radius-sm)] bg-[var(--bg-input)] border border-[var(--border-default)] font-mono-num text-[12.5px] focus:outline-none focus:border-[var(--color-accent)]"
                     />
                   </label>
-                  <label className="space-y-1">
-                    <span className="text-[11px] text-[var(--text-muted)]">Stop Loss</span>
-                    <input
-                      type="number"
-                      step="any"
-                      value={drawing.slPrice}
-                      onChange={(e) =>
-                        patch({ slPrice: Number(e.target.value) || 0 })
-                      }
-                      className="w-full h-7 px-2 rounded bg-[var(--bg-input)] border border-[var(--border-default)] font-mono-num"
-                    />
-                  </label>
+                </div>
+              )}
+
+              {'entry' in drawing && (
+                <div className="space-y-3">
+                  <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5">
+                    <label className="space-y-1">
+                      <span className="text-[12px] text-[var(--text-secondary)]">Entry price</span>
+                      <input
+                        type="number"
+                        step="any"
+                        value={drawing.entry.price}
+                        onChange={(e) =>
+                          patch({
+                            entry: { ...drawing.entry, price: Number(e.target.value) || 0 },
+                          })
+                        }
+                        className="w-full h-9 px-2.5 rounded-[var(--radius-sm)] bg-[var(--bg-input)] border border-[var(--border-default)] font-mono-num text-[13px] focus:outline-none focus:border-[var(--color-accent)]"
+                      />
+                    </label>
+                    <label className="space-y-1">
+                      <span className="text-[12px] text-[var(--color-bull)]">Profit level</span>
+                      <input
+                        type="number"
+                        step="any"
+                        value={drawing.tpPrice}
+                        onChange={(e) =>
+                          patch({ tpPrice: Number(e.target.value) || 0 })
+                        }
+                        className="w-full h-9 px-2.5 rounded-[var(--radius-sm)] bg-[var(--bg-input)] border border-[var(--border-default)] font-mono-num text-[13px] focus:outline-none focus:border-[var(--color-accent)]"
+                      />
+                    </label>
+                    <label className="space-y-1">
+                      <span className="text-[12px] text-[var(--color-bear)]">Stop level</span>
+                      <input
+                        type="number"
+                        step="any"
+                        value={drawing.slPrice}
+                        onChange={(e) =>
+                          patch({ slPrice: Number(e.target.value) || 0 })
+                        }
+                        className="w-full h-9 px-2.5 rounded-[var(--radius-sm)] bg-[var(--bg-input)] border border-[var(--border-default)] font-mono-num text-[13px] focus:outline-none focus:border-[var(--color-accent)]"
+                      />
+                    </label>
+                  </div>
+
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+                    <label className="space-y-1">
+                      <span className="text-[12px] text-[var(--text-secondary)]">Entry time</span>
+                      <input
+                        type="datetime-local"
+                        value={epochToLocalInput(drawing.entry.time)}
+                        onChange={(e) =>
+                          patch({
+                            entry: {
+                              ...drawing.entry,
+                              time: localInputToEpoch(e.target.value, drawing.entry.time),
+                            },
+                          })
+                        }
+                        className="w-full h-9 px-2.5 rounded-[var(--radius-sm)] bg-[var(--bg-input)] border border-[var(--border-default)] font-mono-num text-[12.5px] focus:outline-none focus:border-[var(--color-accent)]"
+                      />
+                    </label>
+                    <label className="space-y-1">
+                      <span className="text-[12px] text-[var(--text-secondary)]">End time</span>
+                      <input
+                        type="datetime-local"
+                        value={epochToLocalInput(drawing.endTime)}
+                        onChange={(e) =>
+                          patch({
+                            endTime: localInputToEpoch(e.target.value, drawing.endTime),
+                          })
+                        }
+                        className="w-full h-9 px-2.5 rounded-[var(--radius-sm)] bg-[var(--bg-input)] border border-[var(--border-default)] font-mono-num text-[12.5px] focus:outline-none focus:border-[var(--color-accent)]"
+                      />
+                    </label>
+                  </div>
+                </div>
+              )}
+
+              {'points' in drawing && (
+                <div className="text-[12.5px] text-[var(--text-secondary)] bg-[var(--bg-elevated)]/50 rounded-[var(--radius-sm)] p-3">
+                  Poly-point path with{' '}
+                  <span className="font-mono-num font-semibold text-[var(--text-primary)]">
+                    {drawing.points.length}
+                  </span>{' '}
+                  vertices. Drag any vertex handle directly on the chart to reposition.
                 </div>
               )}
             </div>
@@ -595,133 +776,185 @@ export const DrawingObjectModal: React.FC<DrawingObjectModalProps> = ({
 
           {tab === 'visibility' && (
             <>
-              <div className="flex items-center justify-between gap-2">
-                <span>Visible on timeframes</span>
-                <Select
-                  aria-label="Visible on timeframes"
-                  value={visMode}
-                  onChange={(e) => {
-                    const v = e.target.value;
-                    if (v === 'all') patch({ visibleIntervals: 'all' });
-                    else if (v === 'current') {
-                      patch({
-                        visibleIntervals: 'current',
-                        createdInterval: drawing.createdInterval ?? currentTimeframe,
-                      });
-                    } else {
-                      patch({ visibleIntervals: [currentTimeframe] });
-                    }
-                  }}
-                  options={[
-                    { value: 'all', label: 'All intervals' },
-                    { value: 'current', label: `Current (${currentTimeframe})` },
-                    { value: 'custom', label: 'Specific intervals' },
-                  ]}
-                  className="w-40"
-                />
+              <div className="pb-2">
+                <SectionHeading>Timeframes Visibility</SectionHeading>
+                <PropRow label="Show on intervals">
+                  <Select
+                    aria-label="Visible on timeframes"
+                    value={visMode}
+                    onValueChange={(v) => {
+                      if (v === 'all') patch({ visibleIntervals: 'all' });
+                      else if (v === 'current') {
+                        patch({
+                          visibleIntervals: 'current',
+                          createdInterval: drawing.createdInterval ?? currentTimeframe,
+                        });
+                      } else {
+                        patch({ visibleIntervals: [currentTimeframe] });
+                      }
+                    }}
+                    options={[
+                      { value: 'all', label: 'All intervals' },
+                      { value: 'current', label: `Current (${currentTimeframe})` },
+                      { value: 'custom', label: 'Specific intervals' },
+                    ]}
+                    className="w-44"
+                  />
+                </PropRow>
+
+                {visMode === 'custom' && (
+                  <div className="flex flex-wrap gap-1.5 pt-2">
+                    {TIMEFRAMES.map((tf) => {
+                      const list = Array.isArray(drawing.visibleIntervals)
+                        ? drawing.visibleIntervals
+                        : [];
+                      const on = list.includes(tf.id);
+                      return (
+                        <button
+                          key={tf.id}
+                          type="button"
+                          onClick={() => {
+                            const next = on
+                              ? list.filter((x) => x !== tf.id)
+                              : [...list, tf.id];
+                            patch({ visibleIntervals: next });
+                          }}
+                          className={`px-2.5 py-1 rounded-[5px] text-[11.5px] font-mono-num cursor-pointer transition-colors ${
+                            on
+                              ? 'bg-[var(--color-accent)] text-white font-medium'
+                              : 'bg-[var(--bg-elevated)] text-[var(--text-secondary)] hover:text-[var(--text-primary)]'
+                          }`}
+                        >
+                          {tf.label}
+                        </button>
+                      );
+                    })}
+                  </div>
+                )}
               </div>
 
-              {visMode === 'custom' && (
-                <div className="flex flex-wrap gap-1.5 pt-1">
-                  {TIMEFRAMES.map((tf) => {
-                    const list = Array.isArray(drawing.visibleIntervals)
-                      ? drawing.visibleIntervals
-                      : [];
-                    const on = list.includes(tf.id);
-                    return (
-                      <button
-                        key={tf.id}
-                        type="button"
-                        onClick={() => {
-                          const next = on
-                            ? list.filter((x) => x !== tf.id)
-                            : [...list, tf.id];
-                          patch({ visibleIntervals: next });
-                        }}
-                        className={`px-2 py-1 rounded text-[11px] font-mono-num cursor-pointer ${
-                          on
-                            ? 'bg-[var(--color-accent-soft)] text-[var(--color-accent)] font-medium'
-                            : 'bg-[var(--bg-elevated)] text-[var(--text-secondary)]'
-                        }`}
-                      >
-                        {tf.label}
-                      </button>
-                    );
-                  })}
-                </div>
-              )}
-
-              <div className="pt-2 border-t border-[var(--border-subtle)] space-y-2">
-                <div className="text-[11px] text-[var(--text-muted)]">Visual stacking order</div>
-                <div className="grid grid-cols-2 gap-1.5">
-                  <Button size="xs" onClick={() => reorderDrawing(symbolId, drawing.id, 'front')}>
+              <div className="pt-2">
+                <SectionHeading>Visual Stacking Order</SectionHeading>
+                <div className="grid grid-cols-2 gap-2 pt-1">
+                  <Button
+                    size="xs"
+                    variant="secondary"
+                    onClick={() => reorderDrawing(symbolId, drawing.id, 'front')}
+                  >
                     <ArrowUp className="w-3.5 h-3.5" />
                     <span>Bring to Front</span>
                   </Button>
-                  <Button size="xs" onClick={() => reorderDrawing(symbolId, drawing.id, 'back')}>
+                  <Button
+                    size="xs"
+                    variant="secondary"
+                    onClick={() => reorderDrawing(symbolId, drawing.id, 'back')}
+                  >
                     <ArrowDown className="w-3.5 h-3.5" />
                     <span>Send to Back</span>
                   </Button>
-                  <Button size="xs" onClick={() => reorderDrawing(symbolId, drawing.id, 'up')}>
-                    Nudge Up
+                  <Button
+                    size="xs"
+                    variant="secondary"
+                    onClick={() => reorderDrawing(symbolId, drawing.id, 'up')}
+                  >
+                    Move Forward
                   </Button>
-                  <Button size="xs" onClick={() => reorderDrawing(symbolId, drawing.id, 'down')}>
-                    Nudge Down
+                  <Button
+                    size="xs"
+                    variant="secondary"
+                    onClick={() => reorderDrawing(symbolId, drawing.id, 'down')}
+                  >
+                    Move Backward
                   </Button>
                 </div>
               </div>
             </>
           )}
+        </div>
 
-          {/* Templates Section */}
-          <div className="pt-3 border-t border-[var(--border-subtle)] space-y-2">
-            <div className="text-[11px] font-semibold uppercase tracking-wider text-[var(--text-muted)]">
-              Style Templates
-            </div>
-            <div className="flex items-center gap-1.5">
-              <input
-                value={tplName}
-                onChange={(e) => setTplName(e.target.value)}
-                placeholder="Template name..."
-                className="flex-1 h-7 px-2 rounded bg-[var(--bg-input)] border border-[var(--border-default)] text-[11px]"
-              />
-              <Button size="xs" variant="primary" onClick={handleSaveTemplate}>
-                <Save className="w-3 h-3" />
-                <span>Save</span>
-              </Button>
-            </div>
-            {matchingTemplates.length > 0 && (
-              <div className="flex flex-wrap gap-1.5">
-                {matchingTemplates.map((tpl) => (
-                  <div
-                    key={tpl.id}
-                    className="flex items-center gap-1 px-2 py-0.5 rounded bg-[var(--bg-elevated)] border border-[var(--border-subtle)] text-[11px]"
-                  >
-                    <button
-                      type="button"
-                      onClick={() => patch(tpl.style)}
-                      className="hover:text-[var(--color-accent)] cursor-pointer"
-                    >
-                      {tpl.name}
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => deleteDrawingTemplate(tpl.id)}
-                      className="text-[var(--text-muted)] hover:text-[var(--color-bear)] cursor-pointer"
-                    >
-                      <Trash2 className="w-3 h-3" />
-                    </button>
+        {/* TradingView Footer: Template v on left, Cancel / Ok on right */}
+        <div className="px-4 py-3 border-t border-[var(--border-subtle)] bg-[var(--bg-elevated)]/55 flex items-center justify-between gap-2 shrink-0">
+          <div className="relative" ref={tplMenuRef}>
+            <Button
+              size="sm"
+              variant="secondary"
+              onClick={() => setTplOpen((v) => !v)}
+            >
+              <span>Template</span>
+              <ChevronDown className="w-3.5 h-3.5" />
+            </Button>
+
+            {tplOpen && (
+              <div className="absolute left-0 bottom-full mb-1.5 w-64 max-w-[calc(100vw-32px)] rounded-[var(--radius-md)] glass-menu py-1.5 z-50">
+                <button
+                  type="button"
+                  onClick={() => {
+                    handleResetDefaults();
+                    setTplOpen(false);
+                  }}
+                  className="w-full px-3 py-2 flex items-center gap-2 text-[13px] text-left text-[var(--text-primary)] hover:bg-[var(--bg-hover)] cursor-pointer"
+                >
+                  <RotateCcw className="w-3.5 h-3.5 text-[var(--text-secondary)]" />
+                  <span>Apply defaults</span>
+                </button>
+
+                <form
+                  onSubmit={handleSaveTemplate}
+                  className="px-2.5 py-2 flex items-center gap-1.5 border-t border-[var(--border-subtle)] mt-1"
+                >
+                  <input
+                    type="text"
+                    placeholder="Save as..."
+                    value={tplName}
+                    onChange={(e) => setTplName(e.target.value)}
+                    className="flex-1 min-w-0 h-8 px-2 rounded-[var(--radius-sm)] bg-[var(--bg-input)] border border-[var(--border-default)] text-[12.5px] focus:outline-none focus:border-[var(--color-accent)]"
+                  />
+                  <Button type="submit" size="xs" variant="primary" className="h-8">
+                    Save
+                  </Button>
+                </form>
+
+                {matchingTemplates.length > 0 && (
+                  <div className="border-t border-[var(--border-subtle)] mt-1 pt-1 max-h-36 overflow-y-auto">
+                    {matchingTemplates.map((tpl) => (
+                      <div
+                        key={tpl.id}
+                        className="px-3 py-1.5 flex items-center justify-between gap-2 hover:bg-[var(--bg-hover)] text-[13px]"
+                      >
+                        <button
+                          type="button"
+                          onClick={() => {
+                            patch(tpl.style);
+                            setTplOpen(false);
+                          }}
+                          className="flex-1 text-left truncate text-[var(--text-primary)] cursor-pointer"
+                        >
+                          {tpl.name}
+                        </button>
+                        <button
+                          type="button"
+                          aria-label={`Delete ${tpl.name}`}
+                          onClick={() => deleteDrawingTemplate(tpl.id)}
+                          className="text-[var(--text-muted)] hover:text-[var(--color-bear)] cursor-pointer p-0.5"
+                        >
+                          <Trash2 className="w-3.5 h-3.5" />
+                        </button>
+                      </div>
+                    ))}
                   </div>
-                ))}
+                )}
               </div>
             )}
           </div>
-        </div>
 
-        <div className="px-4 py-2.5 border-t border-[var(--border-subtle)] bg-[var(--bg-elevated)] flex justify-end">
-          <Button size="sm" variant="primary" onClick={onClose}>
-            Done
-          </Button>
+          <div className="flex items-center gap-2">
+            <Button size="sm" variant="secondary" onClick={handleCancel}>
+              Cancel
+            </Button>
+            <Button size="sm" variant="primary" onClick={handleOk}>
+              Ok
+            </Button>
+          </div>
         </div>
       </div>
     </div>

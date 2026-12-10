@@ -1,6 +1,7 @@
-import React, { useEffect, useMemo, useRef, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   Bell,
+  History,
   Pause,
   Play,
   RotateCcw,
@@ -11,14 +12,20 @@ import {
 import { CORE_INSTRUMENTS } from './data/catalog';
 import {
   getInstrumentById,
-  loadHistoricalCandles,
+  loadEarlierCandles,
+  loadHistoricalCandlesWithMeta,
   subscribeLiveCandles,
   subscribeWatchlistQuotes,
 } from './data/providers/ProviderRegistry';
+import { normalizeCandles } from './data/providers/MarketDataProvider';
+import { AuthModal } from './components/auth/AuthModal';
+import { KeyboardShortcutsModal } from './components/auth/KeyboardShortcutsModal';
+import { ProfileModal } from './components/auth/ProfileModal';
 import { AlertsModal } from './components/chart/AlertsModal';
 import { ChartWorkspace } from './components/chart/ChartWorkspace';
 import { DrawingToolbar } from './components/chart/DrawingToolbar';
 import { FloatingFavoritesBar } from './components/chart/FloatingFavoritesBar';
+import { ObjectTreeModal } from './components/chart/ObjectTreeModal';
 import { ScriptStudioModal } from './components/chart/ScriptStudioModal';
 import { TopBar } from './components/layout/TopBar';
 import { ForexFactoryNews } from './components/news/ForexFactoryNews';
@@ -28,46 +35,109 @@ import { SymbolSearchModal } from './components/watchlist/SymbolSearchModal';
 import { WatchlistPanel } from './components/watchlist/WatchlistPanel';
 import { WatchlistRail } from './components/watchlist/WatchlistRail';
 import { useTerminalStore } from './store/useTerminalStore';
-import { Candle, FeedStatus, TickerQuote } from './types/market';
+import {
+  Candle,
+  FeedProvenance,
+  FeedStatus,
+  ReplayTrade,
+  TickerQuote,
+  Timeframe,
+} from './types/market';
 import { playTerminalBeep } from './utils/chartTransforms';
-import { computeEMA, computeRSI, computeSMA } from './utils/indicators';
+import {
+  computeATR,
+  computeCCI,
+  computeEMA,
+  computeMACD,
+  computeRSI,
+  computeSMA,
+} from './utils/indicators';
 
 interface SplitPaneLoaderProps {
+  paneIndex: number;
   symbolId: string;
   quote?: TickerQuote;
   fitSignal: number;
   zoomRequest: { seq: number; dir: 'in' | 'out' } | null;
   isActivePane: boolean;
+  syncedCrosshairTime: number | null;
+  onCrosshairTimeChange: (paneIdx: number, timeSec: number | null) => void;
+  onChangePaneSymbol: (symbolId: string) => void;
   onFocusPane: () => void;
   onQuickAlert: (price: number) => void;
+  onResetView: () => void;
+  onOpenObjectTree: () => void;
+  onOpenSettings: (tab?: SettingsTab) => void;
+  onNotify: (msg: string) => void;
 }
 
 const SplitPaneChart: React.FC<SplitPaneLoaderProps> = ({
+  paneIndex,
   symbolId,
   quote,
   fitSignal,
   zoomRequest,
   isActivePane,
+  syncedCrosshairTime,
+  onCrosshairTimeChange,
+  onChangePaneSymbol,
   onFocusPane,
   onQuickAlert,
+  onResetView,
+  onOpenObjectTree,
+  onOpenSettings,
+  onNotify,
 }) => {
-  const { timeframe, dataSource, lowBandwidth } = useTerminalStore();
+  const { timeframe, syncTimeframe, dataSource, lowBandwidth } = useTerminalStore();
+  const [localTimeframe, setLocalTimeframe] = useState<Timeframe>(timeframe);
+  const effectiveTimeframe = syncTimeframe ? timeframe : localTimeframe;
+
   const [paneCandles, setPaneCandles] = useState<Candle[]>([]);
+  const [paneProvenance, setPaneProvenance] = useState<FeedProvenance | undefined>(undefined);
   const [loading, setLoading] = useState(true);
   const inst = useMemo(() => getInstrumentById(symbolId), [symbolId]);
 
   useEffect(() => {
+    if (syncTimeframe) setLocalTimeframe(timeframe);
+  }, [syncTimeframe, timeframe]);
+
+  useEffect(() => {
     let active = true;
+    let unsub = () => {};
     setLoading(true);
-    loadHistoricalCandles(inst, timeframe, dataSource, lowBandwidth).then((hist) => {
+    loadHistoricalCandlesWithMeta(inst, effectiveTimeframe, dataSource, lowBandwidth).then((res) => {
       if (!active) return;
-      setPaneCandles(hist);
+      setPaneCandles(res.candles);
+      setPaneProvenance(res.provenance);
       setLoading(false);
+
+      unsub = subscribeLiveCandles(
+        inst,
+        effectiveTimeframe,
+        dataSource,
+        lowBandwidth,
+        (tick) => {
+          if (!active) return;
+          setPaneCandles((prev) => {
+            if (prev.length === 0) return [tick];
+            const last = prev[prev.length - 1];
+            if (tick.time === last.time) {
+              const next = prev.slice();
+              next[next.length - 1] = tick;
+              return next;
+            }
+            if (tick.time > last.time) return [...prev, tick];
+            return prev;
+          });
+        },
+        () => {}
+      );
     });
     return () => {
       active = false;
+      unsub();
     };
-  }, [inst, timeframe, dataSource, lowBandwidth]);
+  }, [inst, effectiveTimeframe, dataSource, lowBandwidth]);
 
   return (
     <div
@@ -80,11 +150,22 @@ const SplitPaneChart: React.FC<SplitPaneLoaderProps> = ({
         candles={paneCandles}
         loading={loading}
         quote={quote}
+        provenance={paneProvenance}
         fitSignal={fitSignal}
         zoomRequest={zoomRequest}
         isActivePane={isActivePane}
+        isSplitPane
+        paneTimeframe={effectiveTimeframe}
+        onChangePaneSymbol={onChangePaneSymbol}
+        onChangePaneTimeframe={setLocalTimeframe}
+        syncedCrosshairTime={syncedCrosshairTime}
+        onCrosshairTimeChange={(t) => onCrosshairTimeChange(paneIndex, t)}
         onFocusPane={onFocusPane}
         onQuickAlert={onQuickAlert}
+        onResetView={onResetView}
+        onOpenObjectTree={onOpenObjectTree}
+        onOpenSettings={(t) => onOpenSettings(t)}
+        onNotify={onNotify}
       />
     </div>
   );
@@ -103,19 +184,29 @@ export const App: React.FC = () => {
     splitMode,
     splitSymbols,
     setSplitSymbol,
+    syncCrosshair,
     watchlistOpen,
     setWatchlistOpen,
     watchlist,
     pinnedSymbols,
     alerts,
     updateAlert,
+    addAlertHistory,
+    drawingsBySymbol,
     chartSettings,
+    drawingsPanelVisible,
+    setDrawingTool,
+    addPosition,
   } = useTerminalStore();
 
   const [candles, setCandles] = useState<Candle[]>([]);
+  const [provenance, setProvenance] = useState<FeedProvenance | undefined>(undefined);
   const [chartLoading, setChartLoading] = useState(true);
   const [feedStatus, setFeedStatus] = useState<FeedStatus>('connecting');
   const [quotes, setQuotes] = useState<Record<string, TickerQuote>>({});
+  const prevQuotePriceRef = useRef<Record<string, number>>({});
+  const alertCandlesCacheRef = useRef<Record<string, { fetchedAt: number; candles: Candle[] }>>({});
+
   const [searchOpen, setSearchOpen] = useState(false);
   const [settingsOpen, setSettingsOpen] = useState(false);
   const [settingsTab, setSettingsTab] = useState<SettingsTab>('symbol');
@@ -123,22 +214,47 @@ export const App: React.FC = () => {
   const [quickAlertPrice, setQuickAlertPrice] = useState<number | undefined>(undefined);
   const [screenerOpen, setScreenerOpen] = useState(false);
   const [scriptsOpen, setScriptsOpen] = useState(false);
+  const [objectTreeOpen, setObjectTreeOpen] = useState(false);
+  const [authModal, setAuthModal] = useState<{ open: boolean; mode: 'signin' | 'signup' }>({
+    open: false,
+    mode: 'signin',
+  });
+  const [profileOpen, setProfileOpen] = useState(false);
+  const [shortcutsOpen, setShortcutsOpen] = useState(false);
+  const [mobileDrawOpen, setMobileDrawOpen] = useState(false);
+
   const [activePaneIdx, setActivePaneIdx] = useState(0);
+  const [crosshairSync, setCrosshairSync] = useState<{
+    time: number | null;
+    sourcePane: number;
+  }>({ time: null, sourcePane: -1 });
   const [fitSignal, setFitSignal] = useState(0);
   const [zoomRequest, setZoomRequest] = useState<{
     seq: number;
     dir: 'in' | 'out';
   } | null>(null);
 
-  // Bar Replay state
+  // Bar Replay & Isolated Replay Paper Trading Ledger
   const [replayActive, setReplayActive] = useState(false);
   const [replayPlaying, setReplayPlaying] = useState(false);
   const [replayIndex, setReplayIndex] = useState(120);
   const [replaySpeedMs, setReplaySpeedMs] = useState(450);
+  const [loadingEarlier, setLoadingEarlier] = useState(false);
+  const [replayTrades, setReplayTrades] = useState<ReplayTrade[]>([]);
+  const [replayCommissionPct] = useState(0.05);
+  const [replaySlippageBps] = useState(2);
 
-  // Toast notifications for triggered alerts
+  // Toast notifications
   const [toastMessages, setToastMessages] = useState<{ id: string; text: string }[]>([]);
   const mainAreaRef = useRef<HTMLElement>(null);
+
+  const pushToast = useCallback((text: string) => {
+    const id = `toast-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`;
+    setToastMessages((prev) => [{ id, text }, ...prev.slice(0, 3)]);
+    window.setTimeout(() => {
+      setToastMessages((prev) => prev.filter((x) => x.id !== id));
+    }, 3600);
+  }, []);
 
   const activeInstrument = useMemo(
     () => getInstrumentById(activeSymbol),
@@ -153,48 +269,140 @@ export const App: React.FC = () => {
     root.style.setProperty('--color-bear', downColor);
   }, [theme, upColor, downColor]);
 
-  // Keep pane 0 synced with activeSymbol & update active split pane when user picks a symbol
+  // Keep split pane 0 synced with activeSymbol when clicking watchlist while pane > 0 isn't detached
   useEffect(() => {
     if (splitMode !== '1x1' && activePaneIdx > 0) {
       setSplitSymbol(activePaneIdx, activeSymbol);
     }
   }, [activeSymbol, splitMode, activePaneIdx, setSplitSymbol]);
 
-  // Global keyboard shortcut: Cmd/Ctrl + K or /
+  const currentPrice =
+    quotes[activeInstrument.id]?.price ??
+    (candles.length > 0 ? candles[candles.length - 1].close : 0);
+
+  // Global keyboard shortcuts (TradingView parity)
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
+      const target = e.target as HTMLElement | null;
+      const inInput =
+        target?.tagName === 'INPUT' ||
+        target?.tagName === 'TEXTAREA' ||
+        target?.isContentEditable;
+
       if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 'k') {
         e.preventDefault();
         setSearchOpen((v) => !v);
-      } else if (
-        e.key === '/' &&
-        document.activeElement?.tagName !== 'INPUT' &&
-        document.activeElement?.tagName !== 'TEXTAREA'
-      ) {
+        return;
+      }
+
+      if ((e.metaKey || e.ctrlKey) && e.key === ',') {
+        e.preventDefault();
+        setSettingsTab('symbol');
+        setSettingsOpen(true);
+        return;
+      }
+
+      if (inInput) return;
+
+      if (e.key === '/') {
         e.preventDefault();
         setSearchOpen(true);
+        return;
+      }
+
+      if (e.altKey) {
+        const k = e.key.toLowerCase();
+        if (k === 'r' && e.shiftKey) {
+          e.preventDefault();
+          setDrawingTool('rect');
+        } else if (k === 'r') {
+          e.preventDefault();
+          setFitSignal((n) => n + 1);
+        } else if (k === 'a') {
+          e.preventDefault();
+          setQuickAlertPrice(currentPrice || undefined);
+          setAlertsOpen(true);
+        } else if (k === 't') {
+          e.preventDefault();
+          setDrawingTool('trendline');
+        } else if (k === 'h') {
+          e.preventDefault();
+          setDrawingTool('hline');
+        } else if (k === 'j') {
+          e.preventDefault();
+          setDrawingTool('hray');
+        } else if (k === 'v') {
+          e.preventDefault();
+          setDrawingTool('vline');
+        } else if (k === 'c') {
+          e.preventDefault();
+          setDrawingTool('crossline');
+        } else if (k === 'f') {
+          e.preventDefault();
+          setDrawingTool('fib');
+        } else if (k === 'b' && e.shiftKey && currentPrice > 0) {
+          e.preventDefault();
+          const offset = currentPrice * 0.008;
+          addPosition({
+            id: `pos-${Date.now()}`,
+            symbolId: activeInstrument.id,
+            side: 'long',
+            size: 1,
+            entryPrice: currentPrice,
+            tpPrice: currentPrice + offset,
+            slPrice: currentPrice - offset * 0.5,
+            openedAt: Date.now(),
+          });
+          if (chartSettings.executionSounds) playTerminalBeep('trade');
+          pushToast(`Buy 1 ${activeInstrument.symbol} @ ${currentPrice.toFixed(2)}`);
+        } else if (k === 's' && e.shiftKey && currentPrice > 0) {
+          e.preventDefault();
+          const offset = currentPrice * 0.008;
+          addPosition({
+            id: `pos-${Date.now()}`,
+            symbolId: activeInstrument.id,
+            side: 'short',
+            size: 1,
+            entryPrice: currentPrice,
+            tpPrice: currentPrice - offset,
+            slPrice: currentPrice + offset * 0.5,
+            openedAt: Date.now(),
+          });
+          if (chartSettings.executionSounds) playTerminalBeep('trade');
+          pushToast(`Sell 1 ${activeInstrument.symbol} @ ${currentPrice.toFixed(2)}`);
+        }
       }
     };
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
-  }, []);
+  }, [
+    currentPrice,
+    activeInstrument.id,
+    activeInstrument.symbol,
+    chartSettings.executionSounds,
+    setDrawingTool,
+    addPosition,
+    pushToast,
+  ]);
 
-  // Load chart candles & subscribe live ticks
+  // Load chart candles + provenance & subscribe live ticks
   useEffect(() => {
     let active = true;
     let unsubscribe = () => {};
     setChartLoading(true);
     setFeedStatus('connecting');
 
-    loadHistoricalCandles(
+    loadHistoricalCandlesWithMeta(
       activeInstrument,
       timeframe,
       dataSource,
       lowBandwidth
-    ).then((hist) => {
+    ).then((res) => {
       if (!active) return;
-      setCandles(hist);
-      setReplayIndex(Math.max(30, Math.floor(hist.length * 0.65)));
+      setCandles(res.candles);
+      setProvenance(res.provenance);
+      setReplayIndex(Math.max(30, Math.floor(res.candles.length * 0.65)));
+      setReplayTrades([]);
       setChartLoading(false);
 
       unsubscribe = subscribeLiveCandles(
@@ -245,36 +453,164 @@ export const App: React.FC = () => {
     return () => window.clearInterval(id);
   }, [replayActive, replayPlaying, replaySpeedMs, candles.length]);
 
-  // Live Alert Evaluator
+  // Background candle cache refresh for non-active alert symbols requiring OHLC
   useEffect(() => {
-    if (candles.length < 2 || alerts.length === 0) return;
-    const last = candles[candles.length - 1];
-    const prev = candles[candles.length - 2];
+    const extraSymbols = Array.from(
+      new Set(
+        alerts
+          .filter(
+            (a) =>
+              a.active &&
+              a.symbolId !== activeInstrument.id &&
+              (a.conditionType === 'indicator' || a.conditionType === 'volume')
+          )
+          .map((a) => a.symbolId)
+      )
+    );
+    if (extraSymbols.length === 0) return;
+    let mounted = true;
+    const refresh = async () => {
+      for (const sym of extraSymbols) {
+        const cache = alertCandlesCacheRef.current[sym];
+        if (cache && Date.now() - cache.fetchedAt < 25000) continue;
+        try {
+          const res = await loadHistoricalCandlesWithMeta(
+            getInstrumentById(sym),
+            timeframe,
+            dataSource,
+            lowBandwidth
+          );
+          if (mounted && res.candles.length > 0) {
+            alertCandlesCacheRef.current[sym] = {
+              fetchedAt: Date.now(),
+              candles: res.candles,
+            };
+          }
+        } catch {
+          // ignore transient alert background fetch failures
+        }
+      }
+    };
+    refresh();
+    const timer = window.setInterval(refresh, 30000);
+    return () => {
+      mounted = false;
+      window.clearInterval(timer);
+    };
+  }, [alerts, activeInstrument.id, timeframe, dataSource, lowBandwidth]);
+
+  // Intelligent Multi-Symbol Alert Evaluator
+  useEffect(() => {
+    if (alerts.length === 0) return;
     const now = Date.now();
 
+    const triggerWebhook = async (
+      webhookUrl: string,
+      payload: Record<string, unknown>
+    ): Promise<string | undefined> => {
+      if (!webhookUrl) return undefined;
+      try {
+        const res = await fetch('/api/alerts/webhook', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ url: webhookUrl, payload }),
+        });
+        const data = (await res.json().catch(() => ({}))) as { status?: number; error?: string };
+        return res.ok ? `HTTP ${data.status ?? 200}` : `Err: ${data.error ?? res.status}`;
+      } catch {
+        return 'Delivery failed';
+      }
+    };
+
     for (const al of alerts) {
-      if (!al.active || al.symbolId !== activeInstrument.id) continue;
-      if (al.frequency === 'once_per_minute' && al.lastTriggeredAt && now - al.lastTriggeredAt < 60000) {
+      if (!al.active) continue;
+      if (
+        al.frequency === 'once_per_minute' &&
+        al.lastTriggeredAt &&
+        now - al.lastTriggeredAt < 60000
+      ) {
         continue;
       }
 
-      let curVal = last.close;
-      let prevVal = prev.close;
+      const symCandles =
+        al.symbolId === activeInstrument.id
+          ? candles
+          : alertCandlesCacheRef.current[al.symbolId]?.candles ?? [];
+      const quote = quotes[al.symbolId];
 
-      if (al.conditionType === 'indicator' && al.indicatorKey) {
-        const pts =
-          al.indicatorKey === 'rsi14'
-            ? computeRSI(candles, 14)
-            : al.indicatorKey === 'ema20'
-            ? computeEMA(candles, 20)
-            : computeSMA(candles, 20);
-        if (pts.length >= 2) {
-          curVal = pts[pts.length - 1].value;
-          prevVal = pts[pts.length - 2].value;
+      let curVal: number | null = null;
+      let prevVal: number | null = null;
+      let barTime = symCandles.length > 0 ? symCandles[symCandles.length - 1].time : Math.floor(now / 60000);
+
+      if (al.conditionType === 'pct_change') {
+        if (quote) {
+          curVal = quote.changePct24h;
+          prevVal = quote.changePct24h;
+        }
+      } else if (al.conditionType === 'volume') {
+        if (symCandles.length >= 22) {
+          const last = symCandles[symCandles.length - 1];
+          const prev = symCandles[symCandles.length - 2];
+          const lookback = symCandles.slice(symCandles.length - 21, symCandles.length - 1);
+          const avgVol = lookback.reduce((s, b) => s + b.volume, 0) / lookback.length;
+          if (avgVol > 0) {
+            curVal = last.volume / avgVol;
+            prevVal = prev.volume / avgVol;
+          }
+        }
+      } else if (al.conditionType === 'indicator' && al.indicatorKey && symCandles.length >= 30) {
+        if (al.indicatorKey === 'macd') {
+          const pts = computeMACD(symCandles, 12, 26, 9);
+          if (pts.length >= 2) {
+            curVal = pts[pts.length - 1].histogram;
+            prevVal = pts[pts.length - 2].histogram;
+          }
+        } else {
+          const pts =
+            al.indicatorKey === 'rsi14'
+              ? computeRSI(symCandles, 14)
+              : al.indicatorKey === 'ema20'
+              ? computeEMA(symCandles, 20)
+              : al.indicatorKey === 'cci20'
+              ? computeCCI(symCandles, 20)
+              : al.indicatorKey === 'atr14'
+              ? computeATR(symCandles, 14)
+              : computeSMA(symCandles, 20);
+          if (pts.length >= 2) {
+            curVal = pts[pts.length - 1].value;
+            prevVal = pts[pts.length - 2].value;
+          }
+        }
+      } else {
+        // 'price' or 'drawing'
+        if (symCandles.length >= 2) {
+          curVal = symCandles[symCandles.length - 1].close;
+          prevVal = symCandles[symCandles.length - 2].close;
+        } else if (quote) {
+          curVal = quote.price;
+          prevVal = prevQuotePriceRef.current[al.symbolId] ?? quote.price;
         }
       }
 
-      const v1 = al.value;
+      if (curVal === null || prevVal === null) continue;
+
+      if (al.frequency === 'once_per_bar_close' && al.lastBarTime === barTime) {
+        continue;
+      }
+
+      let v1 = al.value;
+      if (al.conditionType === 'drawing' && al.drawingId) {
+        const drw = (drawingsBySymbol[al.symbolId] ?? []).find((d) => d.id === al.drawingId);
+        if (drw && 'p1' in drw) {
+          if ('p2' in drw && drw.p2 && drw.p2.time !== drw.p1.time) {
+            const slope = (drw.p2.price - drw.p1.price) / (drw.p2.time - drw.p1.time);
+            v1 = drw.p1.price + slope * (barTime - drw.p1.time);
+          } else {
+            v1 = drw.p1.price;
+          }
+        }
+      }
+
       const v2 = al.value2 ?? v1;
       const lo = Math.min(v1, v2);
       const hi = Math.max(v1, v2);
@@ -286,8 +622,10 @@ export const App: React.FC = () => {
       else if (al.operator === 'less_than') hit = curVal < v1;
       else if (al.operator === 'inside') hit = curVal >= lo && curVal <= hi;
       else if (al.operator === 'outside') hit = curVal < lo || curVal > hi;
-      else if (al.operator === 'entering') hit = (prevVal < lo || prevVal > hi) && curVal >= lo && curVal <= hi;
-      else if (al.operator === 'exiting') hit = prevVal >= lo && prevVal <= hi && (curVal < lo || curVal > hi);
+      else if (al.operator === 'entering')
+        hit = (prevVal < lo || prevVal > hi) && curVal >= lo && curVal <= hi;
+      else if (al.operator === 'exiting')
+        hit = prevVal >= lo && prevVal <= hi && (curVal < lo || curVal > hi);
 
       if (hit && (!al.lastTriggeredAt || now - al.lastTriggeredAt > 5000)) {
         updateAlert({
@@ -295,32 +633,91 @@ export const App: React.FC = () => {
           active: al.frequency === 'once' ? false : al.active,
           triggeredCount: al.triggeredCount + 1,
           lastTriggeredAt: now,
+          lastBarTime: barTime,
         });
+
+        const msg = `${al.symbolId} triggered ${al.conditionType} @ ${curVal.toFixed(4)}`;
         if (al.notifyPopup) {
-          const tid = `toast-${now}-${al.id}`;
-          setToastMessages((prevToasts) => [
-            { id: tid, text: `Alert: ${al.name} (${curVal.toFixed(2)})` },
-            ...prevToasts.slice(0, 3),
-          ]);
+          pushToast(`Alert: ${al.name} (${curVal.toFixed(2)})`);
+        }
+        if (
+          al.notifyPush &&
+          typeof window !== 'undefined' &&
+          'Notification' in window &&
+          Notification.permission === 'granted'
+        ) {
+          try {
+            new Notification(`GebeyaView Alert · ${al.symbolId}`, { body: `${al.name} (${curVal.toFixed(4)})` });
+          } catch {
+            // ignore notification errors in restricted iframes
+          }
         }
         if (chartSettings.executionSounds) {
           playTerminalBeep('alert');
         }
+
+        const entryId = `ah-${now}-${Math.random().toString(36).slice(2, 6)}`;
+        if (al.webhookUrl) {
+          triggerWebhook(al.webhookUrl, {
+            alertId: al.id,
+            name: al.name,
+            symbolId: al.symbolId,
+            conditionType: al.conditionType,
+            triggerValue: curVal,
+            triggeredAt: now,
+          }).then((whStatus) => {
+            addAlertHistory({
+              id: entryId,
+              alertId: al.id,
+              symbolId: al.symbolId,
+              alertName: al.name,
+              triggerValue: curVal,
+              message: msg,
+              triggeredAt: now,
+              webhookStatus: whStatus,
+            });
+          });
+        } else {
+          addAlertHistory({
+            id: entryId,
+            alertId: al.id,
+            symbolId: al.symbolId,
+            alertName: al.name,
+            triggerValue: curVal,
+            message: msg,
+            triggeredAt: now,
+          });
+        }
       }
     }
-  }, [candles, alerts, activeInstrument.id, updateAlert, chartSettings.executionSounds]);
 
-  // Subscribe watchlist quotes
+    for (const q of Object.values(quotes)) {
+      prevQuotePriceRef.current[q.id] = q.price;
+    }
+  }, [
+    candles,
+    quotes,
+    alerts,
+    activeInstrument.id,
+    drawingsBySymbol,
+    updateAlert,
+    addAlertHistory,
+    chartSettings.executionSounds,
+    pushToast,
+  ]);
+
+  // Subscribe watchlist + alert symbols quotes
   const allTrackedInstruments = useMemo(() => {
     const ids = new Set<string>([
       ...CORE_INSTRUMENTS.map((i) => i.id),
       ...pinnedSymbols,
       ...watchlist,
       ...splitSymbols,
+      ...alerts.filter((a) => a.active).map((a) => a.symbolId),
       activeSymbol,
     ]);
     return Array.from(ids).map((id) => getInstrumentById(id));
-  }, [watchlist, pinnedSymbols, splitSymbols, activeSymbol]);
+  }, [watchlist, pinnedSymbols, splitSymbols, alerts, activeSymbol]);
 
   useEffect(() => {
     const unsub = subscribeWatchlistQuotes(
@@ -338,6 +735,150 @@ export const App: React.FC = () => {
     if (!replayActive) return candles;
     return candles.slice(0, Math.max(20, Math.min(candles.length, replayIndex)));
   }, [candles, replayActive, replayIndex]);
+
+  const lastReplayBar =
+    displayCandles.length > 0 ? displayCandles[displayCandles.length - 1] : null;
+
+  const openReplayTrade = useMemo(
+    () => replayTrades.find((t) => t.exitTime === undefined) ?? null,
+    [replayTrades]
+  );
+
+  const replayStats = useMemo(() => {
+    const closed = replayTrades.filter((t) => t.realizedPnl !== undefined);
+    const realized = closed.reduce((s, t) => s + (t.realizedPnl ?? 0), 0);
+    const wins = closed.filter((t) => (t.realizedPnl ?? 0) > 0).length;
+    let unrealized = 0;
+    if (openReplayTrade && lastReplayBar) {
+      const diff =
+        openReplayTrade.side === 'long'
+          ? lastReplayBar.close - openReplayTrade.entryPrice
+          : openReplayTrade.entryPrice - lastReplayBar.close;
+      unrealized = diff * openReplayTrade.size;
+    }
+    return {
+      equity: 10000 + realized + unrealized,
+      realized,
+      unrealized,
+      closedCount: closed.length,
+      winRate: closed.length > 0 ? (wins / closed.length) * 100 : 0,
+    };
+  }, [replayTrades, openReplayTrade, lastReplayBar]);
+
+  const handleReplayOrder = (side: 'long' | 'short') => {
+    if (!lastReplayBar) return;
+    const slipFrac = replaySlippageBps / 10000;
+    const commFrac = replayCommissionPct / 100;
+    const size = Number((1000 / Math.max(1e-6, lastReplayBar.close)).toFixed(4));
+    const fillPx =
+      side === 'long'
+        ? lastReplayBar.close * (1 + slipFrac)
+        : lastReplayBar.close * (1 - slipFrac);
+
+    if (openReplayTrade) {
+      if (openReplayTrade.side === side) {
+        pushToast(`Already in Replay ${side.toUpperCase()} position`);
+        return;
+      }
+      // Close existing trade first
+      const exitPx = fillPx;
+      const exitFee = exitPx * openReplayTrade.size * commFrac;
+      const rawPnl =
+        openReplayTrade.side === 'long'
+          ? (exitPx - openReplayTrade.entryPrice) * openReplayTrade.size
+          : (openReplayTrade.entryPrice - exitPx) * openReplayTrade.size;
+      const realizedPnl = rawPnl - openReplayTrade.commissionPaid - exitFee;
+      setReplayTrades((prev) =>
+        prev.map((t) =>
+          t.id === openReplayTrade.id
+            ? {
+                ...t,
+                exitTime: lastReplayBar.time,
+                exitPrice: exitPx,
+                commissionPaid: t.commissionPaid + exitFee,
+                realizedPnl,
+              }
+            : t
+        )
+      );
+      if (chartSettings.executionSounds) playTerminalBeep('trade');
+      pushToast(
+        `Closed Replay ${openReplayTrade.side.toUpperCase()} (${realizedPnl >= 0 ? '+' : ''}$${realizedPnl.toFixed(2)})`
+      );
+      return;
+    }
+
+    const entryFee = fillPx * size * commFrac;
+    setReplayTrades((prev) => [
+      ...prev,
+      {
+        id: `rp-${Date.now()}`,
+        symbolId: activeInstrument.id,
+        side,
+        size,
+        entryTime: lastReplayBar.time,
+        entryPrice: fillPx,
+        commissionPaid: entryFee,
+      },
+    ]);
+    if (chartSettings.executionSounds) playTerminalBeep('trade');
+    pushToast(`Replay ${side.toUpperCase()} ${size} @ ${fillPx.toFixed(2)}`);
+  };
+
+  const handleCloseReplayTrade = () => {
+    if (!openReplayTrade || !lastReplayBar) return;
+    const slipFrac = replaySlippageBps / 10000;
+    const commFrac = replayCommissionPct / 100;
+    const exitPx =
+      openReplayTrade.side === 'long'
+        ? lastReplayBar.close * (1 - slipFrac)
+        : lastReplayBar.close * (1 + slipFrac);
+    const exitFee = exitPx * openReplayTrade.size * commFrac;
+    const rawPnl =
+      openReplayTrade.side === 'long'
+        ? (exitPx - openReplayTrade.entryPrice) * openReplayTrade.size
+        : (openReplayTrade.entryPrice - exitPx) * openReplayTrade.size;
+    const realizedPnl = rawPnl - openReplayTrade.commissionPaid - exitFee;
+
+    setReplayTrades((prev) =>
+      prev.map((t) =>
+        t.id === openReplayTrade.id
+          ? {
+              ...t,
+              exitTime: lastReplayBar.time,
+              exitPrice: exitPx,
+              commissionPaid: t.commissionPaid + exitFee,
+              realizedPnl,
+            }
+          : t
+      )
+    );
+    pushToast(`Replay Closed: ${realizedPnl >= 0 ? '+' : ''}$${realizedPnl.toFixed(2)}`);
+  };
+
+  const handleLoadEarlierReplayBars = async () => {
+    if (candles.length === 0 || loadingEarlier) return;
+    setLoadingEarlier(true);
+    try {
+      const earlier = await loadEarlierCandles(
+        activeInstrument,
+        timeframe,
+        dataSource,
+        candles[0].time
+      );
+      if (earlier.length === 0) {
+        pushToast('No earlier bars available for this feed');
+      } else {
+        const merged = normalizeCandles([...earlier, ...candles]);
+        const addedCount = Math.max(0, merged.length - candles.length);
+        setCandles(merged);
+        setReplayIndex((idx) => idx + addedCount);
+        pushToast(`Loaded ${addedCount} earlier candles (${merged.length} total)`);
+      }
+    } finally {
+      setLoadingEarlier(false);
+    }
+  };
 
   const handleScreenshot = () => {
     const container = mainAreaRef.current;
@@ -370,30 +911,43 @@ export const App: React.FC = () => {
     link.download = `gebeya-${activeInstrument.symbol}-${timeframe}.png`;
     link.href = out.toDataURL('image/png');
     link.click();
+    pushToast('Saved chart snapshot PNG');
   };
-
-  const currentPrice =
-    quotes[activeInstrument.id]?.price ??
-    (candles.length > 0 ? candles[candles.length - 1].close : 0);
 
   const splitGridClass =
     splitMode === '2x1'
-      ? 'grid grid-cols-2 grid-rows-1'
+      ? 'grid grid-cols-1 md:grid-cols-2 grid-rows-2 md:grid-rows-1'
       : splitMode === '1x2'
       ? 'grid grid-cols-1 grid-rows-2'
       : splitMode === '2x2'
-      ? 'grid grid-cols-2 grid-rows-2'
+      ? 'grid grid-cols-1 md:grid-cols-2 grid-rows-4 md:grid-rows-2'
+      : splitMode === '3x2'
+      ? 'grid grid-cols-1 md:grid-cols-3 grid-rows-6 md:grid-rows-2'
       : 'flex flex-col';
 
   const paneCount =
-    splitMode === '2x2' ? 4 : splitMode === '2x1' || splitMode === '1x2' ? 2 : 1;
+    splitMode === '3x2'
+      ? 6
+      : splitMode === '2x2'
+      ? 4
+      : splitMode === '2x1' || splitMode === '1x2'
+      ? 2
+      : 1;
+
+  const handlePaneCrosshairChange = useCallback((paneIdx: number, t: number | null) => {
+    setCrosshairSync({ time: t, sourcePane: paneIdx });
+  }, []);
 
   return (
     <div className="h-full w-full flex flex-col bg-[var(--bg-canvas)] text-[var(--text-primary)] overflow-hidden">
       <TopBar
         activeInstrument={activeInstrument}
         feedStatus={feedStatus}
+        provenance={provenance}
         replayActive={replayActive}
+        candles={displayCandles}
+        mobileDrawOpen={mobileDrawOpen}
+        onToggleMobileDraw={() => setMobileDrawOpen((v) => !v)}
         onOpenSearch={() => setSearchOpen(true)}
         onOpenSettings={() => {
           setSettingsTab('symbol');
@@ -403,8 +957,12 @@ export const App: React.FC = () => {
           setSettingsTab('asian');
           setSettingsOpen(true);
         }}
+        onOpenDataSettings={() => {
+          setSettingsTab('data');
+          setSettingsOpen(true);
+        }}
         onOpenAlerts={() => {
-          setQuickAlertPrice(undefined);
+          setQuickAlertPrice(currentPrice || undefined);
           setAlertsOpen(true);
         }}
         onOpenScreener={() => setScreenerOpen(true)}
@@ -421,27 +979,30 @@ export const App: React.FC = () => {
           });
         }}
         onTakeScreenshot={handleScreenshot}
-        onFitChart={() => setFitSignal((n) => n + 1)}
+        onOpenAuth={(mode) => setAuthModal({ open: true, mode })}
+        onOpenProfile={() => setProfileOpen(true)}
+        onOpenShortcuts={() => setShortcutsOpen(true)}
+        onNotify={pushToast}
       />
 
-      {/* Alert Trigger Toast Stack */}
+      {/* Toast Stack */}
       {toastMessages.length > 0 && (
-        <div className="fixed top-12 right-4 z-50 flex flex-col gap-1.5 pointer-events-none">
+        <div className="fixed top-12 left-3 right-3 sm:left-auto sm:right-4 sm:max-w-sm z-[95] flex flex-col gap-1.5 pointer-events-none">
           {toastMessages.map((tm) => (
             <div
               key={tm.id}
-              className="pointer-events-auto flex items-center gap-2 px-3 py-2 rounded-[var(--radius-md)] bg-[var(--bg-popover)] border border-[var(--color-accent)] shadow-[var(--shadow-popover)] text-[12px]"
+              className="pointer-events-auto flex items-center gap-2 px-3 py-2.5 rounded-[var(--radius-md)] glass-menu border border-[var(--color-accent)]/60 text-[13px]"
             >
-              <Bell className="w-3.5 h-3.5 text-[var(--color-accent)] shrink-0" />
-              <span>{tm.text}</span>
+              <Bell className="w-4 h-4 text-[var(--color-accent)] shrink-0" />
+              <span className="flex-1 min-w-0 truncate">{tm.text}</span>
               <button
                 type="button"
                 onClick={() =>
                   setToastMessages((prev) => prev.filter((x) => x.id !== tm.id))
                 }
-                className="text-[var(--text-muted)] hover:text-[var(--text-primary)] cursor-pointer ml-1"
+                className="text-[var(--text-muted)] hover:text-[var(--text-primary)] cursor-pointer ml-1 p-0.5"
               >
-                <X className="w-3.5 h-3.5" />
+                <X className="w-4 h-4" />
               </button>
             </div>
           ))}
@@ -450,14 +1011,45 @@ export const App: React.FC = () => {
 
       {/* Left Drawing Rail + Chart Workspace(s) + Right Watchlist */}
       <div className="flex-1 min-h-0 min-w-0 flex overflow-hidden relative">
-        <DrawingToolbar
-          activeSymbol={activeInstrument.id}
-          onZoom={(dir) => setZoomRequest((prev) => ({ seq: (prev?.seq ?? 0) + 1, dir }))}
-          onOpenSettings={() => {
-            setSettingsTab('symbol');
-            setSettingsOpen(true);
-          }}
-        />
+        {drawingsPanelVisible && (
+          <div className="hidden md:flex h-full shrink-0">
+            <DrawingToolbar
+              activeSymbol={activeInstrument.id}
+              onZoom={(dir) => setZoomRequest((prev) => ({ seq: (prev?.seq ?? 0) + 1, dir }))}
+              onOpenSettings={() => {
+                setSettingsTab('symbol');
+                setSettingsOpen(true);
+              }}
+              onOpenObjectTree={() => setObjectTreeOpen(true)}
+            />
+          </div>
+        )}
+
+        {/* Mobile Floating Left Drawing Rail */}
+        {mobileDrawOpen && (
+          <>
+            <div
+              className="md:hidden fixed inset-0 top-11 z-30 bg-black/25"
+              onClick={() => setMobileDrawOpen(false)}
+              aria-hidden="true"
+            />
+            <div className="md:hidden fixed inset-y-0 left-0 top-11 z-40 flex">
+              <DrawingToolbar
+                activeSymbol={activeInstrument.id}
+                onZoom={(dir) => setZoomRequest((prev) => ({ seq: (prev?.seq ?? 0) + 1, dir }))}
+                onOpenSettings={() => {
+                  setMobileDrawOpen(false);
+                  setSettingsTab('symbol');
+                  setSettingsOpen(true);
+                }}
+                onOpenObjectTree={() => {
+                  setMobileDrawOpen(false);
+                  setObjectTreeOpen(true);
+                }}
+              />
+            </div>
+          </>
+        )}
 
         <main
           ref={mainAreaRef}
@@ -477,14 +1069,31 @@ export const App: React.FC = () => {
               candles={displayCandles}
               loading={chartLoading}
               quote={quotes[activeInstrument.id]}
+              provenance={provenance}
               fitSignal={fitSignal}
               zoomRequest={zoomRequest}
               isActivePane={activePaneIdx === 0}
+              isSplitPane={paneCount > 1}
+              onChangePaneSymbol={(sym) => setActiveSymbol(sym)}
+              syncedCrosshairTime={
+                syncCrosshair && paneCount > 1 && crosshairSync.sourcePane !== 0
+                  ? crosshairSync.time
+                  : null
+              }
+              onCrosshairTimeChange={(t) => handlePaneCrosshairChange(0, t)}
+              replayTrades={replayActive ? replayTrades : []}
               onFocusPane={() => setActivePaneIdx(0)}
               onQuickAlert={(p) => {
                 setQuickAlertPrice(p);
                 setAlertsOpen(true);
               }}
+              onResetView={() => setFitSignal((n) => n + 1)}
+              onOpenObjectTree={() => setObjectTreeOpen(true)}
+              onOpenSettings={(tab) => {
+                setSettingsTab(tab ?? 'symbol');
+                setSettingsOpen(true);
+              }}
+              onNotify={pushToast}
               replayActive={replayActive}
             />
           </div>
@@ -496,11 +1105,17 @@ export const App: React.FC = () => {
               return (
                 <SplitPaneChart
                   key={pIdx}
+                  paneIndex={pIdx}
                   symbolId={sym}
                   quote={quotes[sym]}
                   fitSignal={fitSignal}
                   zoomRequest={zoomRequest}
                   isActivePane={activePaneIdx === pIdx}
+                  syncedCrosshairTime={
+                    syncCrosshair && crosshairSync.sourcePane !== pIdx ? crosshairSync.time : null
+                  }
+                  onCrosshairTimeChange={handlePaneCrosshairChange}
+                  onChangePaneSymbol={(nextSym) => setSplitSymbol(pIdx, nextSym)}
                   onFocusPane={() => {
                     setActivePaneIdx(pIdx);
                     setActiveSymbol(sym);
@@ -509,74 +1124,163 @@ export const App: React.FC = () => {
                     setQuickAlertPrice(p);
                     setAlertsOpen(true);
                   }}
+                  onResetView={() => setFitSignal((n) => n + 1)}
+                  onOpenObjectTree={() => setObjectTreeOpen(true)}
+                  onOpenSettings={(tab) => {
+                    setSettingsTab(tab ?? 'symbol');
+                    setSettingsOpen(true);
+                  }}
+                  onNotify={pushToast}
                 />
               );
             })}
 
-          {/* Bar Replay Floating Control Bar */}
+          {/* Bar Replay + Isolated Paper Trading Dock */}
           {replayActive && (
-            <div className="fixed bottom-12 left-1/2 -translate-x-1/2 z-40 px-3 py-1.5 rounded-[var(--radius-md)] bg-[var(--bg-popover)] border border-[var(--border-subtle)] shadow-[var(--shadow-popover)] flex items-center gap-2 text-[11px] select-none">
-              <span className="font-semibold text-[#f59e0b]">Bar Replay</span>
-              <button
-                type="button"
-                title="Step Back"
-                onClick={() => setReplayIndex((i) => Math.max(20, i - 1))}
-                className="p-1 rounded hover:bg-[var(--bg-hover)] cursor-pointer"
-              >
-                <SkipBack className="w-3.5 h-3.5" />
-              </button>
-              <button
-                type="button"
-                title={replayPlaying ? 'Pause' : 'Play'}
-                onClick={() => setReplayPlaying((p) => !p)}
-                className="p-1 rounded bg-[var(--color-accent)] text-white cursor-pointer"
-              >
-                {replayPlaying ? <Pause className="w-3.5 h-3.5" /> : <Play className="w-3.5 h-3.5" />}
-              </button>
-              <button
-                type="button"
-                title="Step Forward"
-                onClick={() => setReplayIndex((i) => Math.min(candles.length, i + 1))}
-                className="p-1 rounded hover:bg-[var(--bg-hover)] cursor-pointer"
-              >
-                <SkipForward className="w-3.5 h-3.5" />
-              </button>
-              <select
-                aria-label="Replay speed"
-                value={replaySpeedMs}
-                onChange={(e) => setReplaySpeedMs(Number(e.target.value))}
-                className="h-6 px-1 rounded bg-[var(--bg-input)] border border-[var(--border-default)] text-[10px] font-mono-num"
-              >
-                <option value={800}>0.5x</option>
-                <option value={450}>1x</option>
-                <option value={200}>2x</option>
-                <option value={80}>5x</option>
-              </select>
-              <span className="font-mono-num text-[var(--text-muted)]">
-                {displayCandles.length}/{candles.length}
-              </span>
-              <button
-                type="button"
-                title="Reset Replay"
-                onClick={() => {
-                  setReplayPlaying(false);
-                  setReplayIndex(Math.max(20, Math.floor(candles.length * 0.5)));
-                }}
-                className="p-1 rounded hover:bg-[var(--bg-hover)] cursor-pointer"
-              >
-                <RotateCcw className="w-3.5 h-3.5" />
-              </button>
-              <button
-                type="button"
-                title="Exit Replay"
-                onClick={() => {
-                  setReplayPlaying(false);
-                  setReplayActive(false);
-                }}
-                className="p-1 rounded hover:bg-[var(--bg-hover)] text-[var(--color-bear)] cursor-pointer"
-              >
-                <X className="w-3.5 h-3.5" />
-              </button>
+            <div className="fixed bottom-12 left-1/2 -translate-x-1/2 z-40 max-w-[calc(100vw-16px)] px-3 py-2 rounded-[var(--radius-md)] glass-menu flex flex-col gap-1.5 text-[12px] select-none">
+              <div className="flex flex-wrap items-center justify-center gap-2">
+                <span className="font-semibold text-[#f59e0b]">Bar Replay</span>
+
+                {activeInstrument.provider === 'binance' && (
+                  <button
+                    type="button"
+                    disabled={loadingEarlier}
+                    onClick={handleLoadEarlierReplayBars}
+                    title="Load 500 earlier historical candles"
+                    className="px-2 py-1 rounded bg-[var(--bg-elevated)] hover:bg-[var(--bg-hover)] border border-[var(--border-subtle)] text-[11px] inline-flex items-center gap-1 cursor-pointer disabled:opacity-50"
+                  >
+                    <History className="w-3 h-3" />
+                    <span>{loadingEarlier ? 'Loading...' : '+500 Bars'}</span>
+                  </button>
+                )}
+
+                <button
+                  type="button"
+                  title="Step Back"
+                  onClick={() => setReplayIndex((i) => Math.max(20, i - 1))}
+                  className="p-1.5 rounded hover:bg-[var(--bg-hover)] cursor-pointer"
+                >
+                  <SkipBack className="w-4 h-4" />
+                </button>
+                <button
+                  type="button"
+                  title={replayPlaying ? 'Pause' : 'Play'}
+                  onClick={() => setReplayPlaying((p) => !p)}
+                  className="p-1.5 rounded bg-[var(--color-accent)] text-white cursor-pointer"
+                >
+                  {replayPlaying ? <Pause className="w-4 h-4" /> : <Play className="w-4 h-4" />}
+                </button>
+                <button
+                  type="button"
+                  title="Step Forward"
+                  onClick={() => setReplayIndex((i) => Math.min(candles.length, i + 1))}
+                  className="p-1.5 rounded hover:bg-[var(--bg-hover)] cursor-pointer"
+                >
+                  <SkipForward className="w-4 h-4" />
+                </button>
+                <select
+                  aria-label="Replay speed"
+                  value={replaySpeedMs}
+                  onChange={(e) => setReplaySpeedMs(Number(e.target.value))}
+                  className="h-7 px-1.5 rounded bg-[var(--bg-input)] border border-[var(--border-default)] text-[11.5px] font-mono-num"
+                >
+                  <option value={800}>0.5x</option>
+                  <option value={450}>1x</option>
+                  <option value={200}>2x</option>
+                  <option value={80}>5x</option>
+                </select>
+
+                <input
+                  type="range"
+                  aria-label="Replay candle scrubber"
+                  min={Math.min(20, candles.length)}
+                  max={Math.max(20, candles.length)}
+                  value={Math.min(candles.length, replayIndex)}
+                  onChange={(e) => {
+                    setReplayPlaying(false);
+                    setReplayIndex(Number(e.target.value));
+                  }}
+                  className="w-28 sm:w-40 accent-[#f59e0b] cursor-pointer"
+                />
+
+                <span className="font-mono-num text-[var(--text-muted)] text-[11px]">
+                  {displayCandles.length}/{candles.length}
+                  {lastReplayBar
+                    ? ` · ${new Date(lastReplayBar.time * 1000).toLocaleDateString()}`
+                    : ''}
+                </span>
+
+                <button
+                  type="button"
+                  title="Reset Replay"
+                  onClick={() => {
+                    setReplayPlaying(false);
+                    setReplayIndex(Math.max(20, Math.floor(candles.length * 0.5)));
+                    setReplayTrades([]);
+                  }}
+                  className="p-1.5 rounded hover:bg-[var(--bg-hover)] cursor-pointer"
+                >
+                  <RotateCcw className="w-4 h-4" />
+                </button>
+                <button
+                  type="button"
+                  title="Exit Replay"
+                  onClick={() => {
+                    setReplayPlaying(false);
+                    setReplayActive(false);
+                  }}
+                  className="p-1.5 rounded hover:bg-[var(--bg-hover)] text-[var(--color-bear)] cursor-pointer"
+                >
+                  <X className="w-4 h-4" />
+                </button>
+              </div>
+
+              {/* Isolated Replay Execution & P&L Row */}
+              <div className="flex flex-wrap items-center justify-center gap-2 pt-1 border-t border-[var(--border-subtle)]/60 text-[11.5px]">
+                <button
+                  type="button"
+                  onClick={() => handleReplayOrder('long')}
+                  className="px-2.5 py-1 rounded bg-[var(--color-bull)] text-white font-semibold cursor-pointer hover:opacity-90"
+                >
+                  Sim Buy
+                </button>
+                <button
+                  type="button"
+                  onClick={() => handleReplayOrder('short')}
+                  className="px-2.5 py-1 rounded bg-[var(--color-bear)] text-white font-semibold cursor-pointer hover:opacity-90"
+                >
+                  Sim Sell
+                </button>
+                {openReplayTrade && (
+                  <button
+                    type="button"
+                    onClick={handleCloseReplayTrade}
+                    className="px-2 py-1 rounded bg-amber-500/20 text-amber-400 font-semibold cursor-pointer"
+                  >
+                    Close {openReplayTrade.side.toUpperCase()}
+                  </button>
+                )}
+                <span className="font-mono-num text-[var(--text-secondary)]">
+                  Equity:{' '}
+                  <strong className="text-[var(--text-primary)]">
+                    ${replayStats.equity.toFixed(2)}
+                  </strong>
+                </span>
+                <span
+                  className={`font-mono-num font-semibold ${
+                    replayStats.realized + replayStats.unrealized >= 0
+                      ? 'text-[var(--color-bull)]'
+                      : 'text-[var(--color-bear)]'
+                  }`}
+                >
+                  P&L:{' '}
+                  {replayStats.realized + replayStats.unrealized >= 0 ? '+' : ''}
+                  ${(replayStats.realized + replayStats.unrealized).toFixed(2)}
+                </span>
+                <span className="font-mono-num text-[var(--text-muted)]">
+                  {replayStats.closedCount} trades · {replayStats.winRate.toFixed(0)}% win
+                </span>
+              </div>
             </div>
           )}
         </main>
@@ -595,9 +1299,9 @@ export const App: React.FC = () => {
 
         {/* Mobile Right-Side Watchlist Drawer */}
         {watchlistOpen && (
-          <div className="md:hidden fixed inset-0 top-10 z-40 flex justify-end bg-black/45 touch-none overflow-hidden">
+          <div className="md:hidden fixed inset-0 top-11 z-40 flex justify-end glass-backdrop touch-none overflow-hidden">
             <div className="flex-1" onClick={() => setWatchlistOpen(false)} />
-            <div className="h-full touch-auto overscroll-contain">
+            <div className="h-full w-[88vw] max-w-[380px] touch-auto overscroll-contain">
               <WatchlistPanel
                 quotes={quotes}
                 onOpenSearch={() => setSearchOpen(true)}
@@ -634,6 +1338,29 @@ export const App: React.FC = () => {
         symbolLabel={activeInstrument.symbol}
         candles={candles}
         onClose={() => setScriptsOpen(false)}
+      />
+      <ObjectTreeModal
+        open={objectTreeOpen}
+        symbolId={activeInstrument.id}
+        symbolLabel={activeInstrument.symbol}
+        onClose={() => setObjectTreeOpen(false)}
+        onOpenSettingsTab={(tab) => {
+          setSettingsTab(tab);
+          setSettingsOpen(true);
+        }}
+      />
+      <AuthModal
+        open={authModal.open}
+        initialMode={authModal.mode}
+        onClose={() => setAuthModal((prev) => ({ ...prev, open: false }))}
+      />
+      <ProfileModal
+        open={profileOpen}
+        onClose={() => setProfileOpen(false)}
+      />
+      <KeyboardShortcutsModal
+        open={shortcutsOpen}
+        onClose={() => setShortcutsOpen(false)}
       />
     </div>
   );

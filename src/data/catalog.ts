@@ -7,8 +7,10 @@ export const TIMEFRAMES: { id: Timeframe; label: string; seconds: number; primar
   { id: '1m', label: '1m', seconds: 60, primary: true },
   { id: '5m', label: '5m', seconds: 300, primary: true },
   { id: '15m', label: '15m', seconds: 900, primary: true },
-  { id: '1h', label: '1H', seconds: 3600, primary: true },
-  { id: '4h', label: '4H', seconds: 14400, primary: true },
+  { id: '30m', label: '30m', seconds: 1800, primary: true },
+  { id: '1h', label: '1h', seconds: 3600, primary: true },
+  { id: '2h', label: '2h', seconds: 7200, primary: true },
+  { id: '4h', label: '4h', seconds: 14400, primary: true },
   { id: '1d', label: 'D', seconds: 86400, primary: true },
   { id: '1w', label: 'W', seconds: 604800, primary: true },
 ];

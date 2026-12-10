@@ -1,36 +1,100 @@
 import React from 'react';
 
+export type GebeyaColorway = 'teal' | 'blue' | 'gold' | 'violet' | 'coral' | 'mono';
+
+const COLORWAY_HEX: Record<GebeyaColorway, string> = {
+  teal: '#00c896',
+  blue: '#2962ff',
+  gold: '#d4a017',
+  violet: '#8b5cf6',
+  coral: '#ef4444',
+  mono: 'currentColor',
+};
+
 interface GebeyaLogoProps {
   size?: number;
   className?: string;
+  colorway?: GebeyaColorway;
+  showWordmark?: boolean;
+  stacked?: boolean;
 }
 
+/**
+ * Approved Gebeya (ገበያ) hexagonal G + ascending market arrow monogram
+ * derived from the official Gebeya colorway specification.
+ */
 export const GebeyaLogo: React.FC<GebeyaLogoProps> = ({
-  size = 20,
+  size = 22,
   className = '',
+  colorway = 'teal',
+  showWordmark = false,
+  stacked = false,
 }) => {
-  return (
-    <span
-      className={`inline-flex items-center justify-center rounded-full shrink-0 overflow-hidden bg-[var(--color-accent-soft)] border border-[var(--color-accent)]/40 ${className}`}
-      style={{ width: size, height: size }}
+  const fill = COLORWAY_HEX[colorway];
+
+  const mark = (
+    <svg
+      width={size}
+      height={size}
+      viewBox="0 0 100 100"
+      fill="none"
+      xmlns="http://www.w3.org/2000/svg"
+      className="shrink-0"
       aria-hidden="true"
     >
-      <svg
-        viewBox="0 0 24 24"
-        fill="none"
-        className="w-full h-full"
-        xmlns="http://www.w3.org/2000/svg"
+      {/* Left hexagonal G + inner ascending hook & central stem gap */}
+      <path
+        d="M50 6L12 28V72L50 94V53H44V74L22 61V39L50 23L79 39V28L50 6Z"
+        fill={fill}
+      />
+      <path
+        d="M50 31L31 42V55L38 51V46L50 39V69L56 72V35L50 31Z"
+        fill={fill}
+      />
+      {/* Right upward breakout chevron completing the hexagonal G */}
+      <path
+        d="M62 34L88 49V61L62 76V64L77 55L62 46V34Z"
+        fill={fill}
+      />
+    </svg>
+  );
+
+  if (!showWordmark) {
+    return (
+      <span
+        className={`inline-flex items-center justify-center shrink-0 ${className}`}
+        style={{ width: size, height: size }}
       >
-        <circle cx="12" cy="12" r="11" fill="#131a29" />
-        {/* Stylized ascending market bars inside circular mark */}
-        <path
-          d="M7 15.5V11.5M12 16.5V8.5M17 14V6.5"
-          stroke="#2962ff"
-          strokeWidth="2.1"
-          strokeLinecap="round"
-        />
-        <circle cx="17" cy="6.5" r="1.4" fill="#089981" />
-      </svg>
-    </span>
+        {mark}
+      </span>
+    );
+  }
+
+  if (stacked) {
+    return (
+      <div className={`inline-flex flex-col items-center gap-1.5 select-none ${className}`}>
+        {mark}
+        <div className="text-center leading-tight">
+          <div className="text-[16px] font-bold tracking-tight text-[var(--text-primary)]">
+            Gebeya
+          </div>
+          <div className="text-[14px] font-semibold text-[var(--color-brand-teal)]">
+            ገበያ
+          </div>
+        </div>
+      </div>
+    );
+  }
+
+  return (
+    <div className={`inline-flex items-center gap-1.5 select-none ${className}`}>
+      {mark}
+      <span className="text-[13.5px] font-bold tracking-tight text-[var(--text-primary)] whitespace-nowrap">
+        GEBEYA
+      </span>
+      <span className="text-[12px] font-semibold text-[var(--color-brand-teal)] whitespace-nowrap">
+        ገበያ
+      </span>
+    </div>
   );
 };

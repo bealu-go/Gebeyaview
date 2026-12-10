@@ -1,6 +1,7 @@
 import { create } from 'zustand';
 import { persist } from 'zustand/middleware';
 import {
+  AlertHistoryEntry,
   AsianSessionSettings,
   ChartDrawing,
   ChartSettings,
@@ -21,6 +22,7 @@ import {
   SplitLayoutMode,
   ThemeMode,
   Timeframe,
+  UserAccount,
 } from '../types/market';
 import { TimezoneId } from '../utils/timezone';
 
@@ -150,7 +152,7 @@ export const DEFAULT_CHART_SETTINGS: ChartSettings = {
   crosshairStyle: 'dashed',
   crosshairColor: '',
   magnetMode: 'off',
-  scaleFontSize: 11,
+  scaleFontSize: 12,
   scaleTextColor: '',
   showWatermark: false,
   watermarkText: '',
@@ -198,6 +200,10 @@ export interface TerminalState {
   dataSource: DataSourceMode;
   lowBandwidth: boolean;
 
+  // Persistent TradingView-style Account & Session
+  currentUser: UserAccount | null;
+  accounts: UserAccount[];
+
   // Chart state & Split Layout
   activeSymbol: string;
   timeframe: Timeframe;
@@ -205,34 +211,48 @@ export interface TerminalState {
   showVolume: boolean;
   splitMode: SplitLayoutMode;
   splitSymbols: string[];
+  syncCrosshair: boolean;
+  syncTimeframe: boolean;
   savedLayouts: SavedLayout[];
+  activeLayoutId: string | null;
+  activeLayoutName: string;
+  layoutAutosave: boolean;
+  layoutShareEnabled: boolean;
   indicators: IndicatorSettings;
   indicatorColors: IndicatorColorSettings;
   indicatorTemplates: IndicatorTemplate[];
   asianSessionSettings: AsianSessionSettings;
+  indicatorsHidden: boolean;
+  positionsHidden: boolean;
+  lockVerticalCursorByTime: boolean;
 
   // Drawing tools & floating favorites state
   drawingToolbarOpen: boolean;
+  drawingsPanelVisible: boolean;
   drawingTool: DrawingToolMode;
   stayInDrawingMode: boolean;
   drawingsLocked: boolean;
   drawingsHidden: boolean;
   drawingsBySymbol: Record<string, ChartDrawing[]>;
+  redoBySymbol: Record<string, ChartDrawing[]>;
   drawingTemplates: DrawingTemplate[];
   favoriteTools: DrawingToolMode[];
+  favoriteTimeframes: Timeframe[];
   favoritesBarOpen: boolean;
   favoritesBarPos: { x: number; y: number };
 
   // Alerts, Trading, Events, Screener, Scripts
   alerts: PriceAlert[];
+  alertHistory: AlertHistoryEntry[];
   positions: SimulatedPosition[];
   customEvents: CustomChartEvent[];
   screenerPresets: ScreenerPreset[];
   scripts: PineScriptItem[];
 
-  // Right-side Watchlist (multi-watchlist support)
+  // Right-side Watchlist & Order Flow (multi-watchlist support)
   watchlistOpen: boolean;
   watchlistWidth: number;
+  rightPanelTab: 'watchlist' | 'orderflow';
   watchlist: string[];
   watchlistsByName: Record<string, string[]>;
   activeWatchlistName: string;
@@ -241,6 +261,12 @@ export interface TerminalState {
   // Built-in Forex Factory News panel
   newsOpen: boolean;
   newsHeight: number;
+
+  // Account Actions
+  signUp: (payload: { username: string; email: string; password: string }) => { ok: boolean; error?: string };
+  signIn: (payload: { identifier: string; password: string }) => { ok: boolean; error?: string };
+  signOut: () => void;
+  updateProfile: (patch: Partial<Pick<UserAccount, 'displayName' | 'bio' | 'avatarColor'>>) => void;
 
   // Actions
   setTheme: (theme: ThemeMode) => void;
@@ -259,11 +285,21 @@ export interface TerminalState {
   toggleVolume: () => void;
   setSplitMode: (mode: SplitLayoutMode) => void;
   setSplitSymbol: (paneIndex: number, symbolId: string) => void;
+  setSyncCrosshair: (sync: boolean) => void;
+  setSyncTimeframe: (sync: boolean) => void;
   saveLayout: (name: string) => void;
   loadLayout: (id: string) => void;
+  renameLayout: (id: string, name: string) => void;
   deleteLayout: (id: string) => void;
+  setActiveLayoutName: (name: string) => void;
+  setLayoutAutosave: (enabled: boolean) => void;
+  setLayoutShareEnabled: (enabled: boolean) => void;
 
   toggleIndicator: (key: keyof IndicatorSettings) => void;
+  resetAllIndicators: () => void;
+  toggleIndicatorsHidden: () => void;
+  togglePositionsHidden: () => void;
+  setLockVerticalCursorByTime: (locked: boolean) => void;
   updateIndicatorColors: (patch: Partial<IndicatorColorSettings>) => void;
   saveIndicatorTemplate: (name: string, interval?: Timeframe | 'any') => void;
   applyIndicatorTemplate: (id: string) => void;
@@ -272,6 +308,7 @@ export interface TerminalState {
 
   setDrawingToolbarOpen: (open: boolean) => void;
   toggleDrawingToolbar: () => void;
+  setDrawingsPanelVisible: (visible: boolean) => void;
   setDrawingTool: (tool: DrawingToolMode) => void;
   toggleStayInDrawingMode: () => void;
   toggleDrawingsLocked: () => void;
@@ -286,10 +323,12 @@ export interface TerminalState {
     action: 'front' | 'back' | 'up' | 'down'
   ) => void;
   undoLastDrawing: (symbolId: string) => void;
+  redoLastDrawing: (symbolId: string) => void;
   clearDrawings: (symbolId: string) => void;
   saveDrawingTemplate: (tpl: DrawingTemplate) => void;
   deleteDrawingTemplate: (id: string) => void;
   toggleFavoriteTool: (tool: DrawingToolMode) => void;
+  toggleFavoriteTimeframe: (tf: Timeframe) => void;
   toggleFavoritesBar: () => void;
   setFavoritesBarPos: (pos: { x: number; y: number }) => void;
 
@@ -297,6 +336,8 @@ export interface TerminalState {
   addAlert: (alert: PriceAlert) => void;
   updateAlert: (alert: PriceAlert) => void;
   removeAlert: (id: string) => void;
+  addAlertHistory: (entry: AlertHistoryEntry) => void;
+  clearAlertHistory: () => void;
   addPosition: (pos: SimulatedPosition) => void;
   reversePosition: (id: string, currentPrice: number) => void;
   closePosition: (id: string) => void;
@@ -310,7 +351,9 @@ export interface TerminalState {
   setWatchlistOpen: (open: boolean) => void;
   toggleWatchlist: () => void;
   setWatchlistWidth: (width: number) => void;
+  setRightPanelTab: (tab: 'watchlist' | 'orderflow') => void;
   addSymbolToWatchlist: (symbolId: string) => void;
+  toggleWatchlistSymbol: (symbolId: string) => void;
   removeSymbolFromWatchlist: (symbolId: string) => void;
   togglePinSymbol: (symbolId: string) => void;
   reorderWatchlist: (fromIndex: number, toIndex: number) => void;
@@ -346,6 +389,8 @@ const DEFAULT_SCRIPTS: PineScriptItem[] = [
 ];
 
 const INITIAL_SETTINGS = {
+  currentUser: null as UserAccount | null,
+  accounts: [] as UserAccount[],
   theme: 'dark' as ThemeMode,
   language: 'en' as LanguageCode,
   timezoneId: 'ethiopia' as TimezoneId,
@@ -360,8 +405,14 @@ const INITIAL_SETTINGS = {
   chartType: 'candles' as ChartType,
   showVolume: true,
   splitMode: '1x1' as SplitLayoutMode,
-  splitSymbols: ['PAXGUSDT', 'BTCUSDT', 'ETHUSDT', 'SOLUSDT'],
+  splitSymbols: ['PAXGUSDT', 'BTCUSDT', 'ETHUSDT', 'SOLUSDT', 'BNBUSDT', 'XRPUSDT'],
+  syncCrosshair: true,
+  syncTimeframe: true,
   savedLayouts: [] as SavedLayout[],
+  activeLayoutId: null as string | null,
+  activeLayoutName: 'Unnamed',
+  layoutAutosave: true,
+  layoutShareEnabled: false,
   indicators: {
     sma20: false,
     sma50: false,
@@ -387,28 +438,38 @@ const INITIAL_SETTINGS = {
     obv: false,
     ao: false,
     asianSession: false,
+    volumeProfile: false,
+    sessionVolumeProfile: false,
   },
   indicatorColors: DEFAULT_INDICATOR_COLORS,
   indicatorTemplates: [] as IndicatorTemplate[],
   asianSessionSettings: DEFAULT_ASIAN_SESSION_SETTINGS,
+  indicatorsHidden: false,
+  positionsHidden: false,
+  lockVerticalCursorByTime: false,
   drawingToolbarOpen: true,
+  drawingsPanelVisible: true,
   drawingTool: 'crosshair' as DrawingToolMode,
   stayInDrawingMode: false,
   // Drawings always unlocked by default so users can flexibly move them
   drawingsLocked: false,
   drawingsHidden: false,
   drawingsBySymbol: {} as Record<string, ChartDrawing[]>,
+  redoBySymbol: {} as Record<string, ChartDrawing[]>,
   drawingTemplates: [] as DrawingTemplate[],
   favoriteTools: ['trendline', 'hline', 'fib', 'rect', 'long'] as DrawingToolMode[],
+  favoriteTimeframes: ['1m', '5m', '15m', '30m', '1h', '2h', '4h', '1d', '1w'] as Timeframe[],
   favoritesBarOpen: true,
   favoritesBarPos: { x: 64, y: 66 },
   alerts: [] as PriceAlert[],
+  alertHistory: [] as AlertHistoryEntry[],
   positions: [] as SimulatedPosition[],
   customEvents: [] as CustomChartEvent[],
   screenerPresets: [] as ScreenerPreset[],
   scripts: DEFAULT_SCRIPTS,
   watchlistOpen: typeof window !== 'undefined' ? window.innerWidth >= 768 : true,
   watchlistWidth: 310,
+  rightPanelTab: 'watchlist' as 'watchlist' | 'orderflow',
   watchlist: DEFAULT_WATCHLIST,
   watchlistsByName: { Main: DEFAULT_WATCHLIST } as Record<string, string[]>,
   activeWatchlistName: 'Main',
@@ -417,10 +478,85 @@ const INITIAL_SETTINGS = {
   newsHeight: 200,
 };
 
+function simpleHash(str: string): string {
+  let h = 2166136261;
+  for (let i = 0; i < str.length; i++) {
+    h ^= str.charCodeAt(i);
+    h = Math.imul(h, 16777619);
+  }
+  return (h >>> 0).toString(36);
+}
+
+const AVATAR_COLORS = ['#9333ea', '#00a87e', '#2962ff', '#d97706', '#e11d48', '#0284c7'];
+
 export const useTerminalStore = create<TerminalState>()(
   persist(
-    (set) => ({
+    (set, get) => ({
       ...INITIAL_SETTINGS,
+
+      signUp: ({ username, email, password }) => {
+        const cleanUser = username.trim().replace(/^@/, '');
+        const cleanEmail = email.trim().toLowerCase();
+        if (cleanUser.length < 2) return { ok: false, error: 'Username must be at least 2 characters.' };
+        if (!cleanEmail.includes('@')) return { ok: false, error: 'Please enter a valid email address.' };
+        if (password.length < 4) return { ok: false, error: 'Password must be at least 4 characters.' };
+        const state = get();
+        if (state.accounts.some((a) => a.username.toLowerCase() === cleanUser.toLowerCase())) {
+          return { ok: false, error: 'Username already exists.' };
+        }
+        if (state.accounts.some((a) => a.email.toLowerCase() === cleanEmail)) {
+          return { ok: false, error: 'Email is already registered.' };
+        }
+        const account: UserAccount = {
+          id: `usr-${Date.now()}`,
+          username: cleanUser,
+          email: cleanEmail,
+          displayName: cleanUser,
+          avatarColor: AVATAR_COLORS[state.accounts.length % AVATAR_COLORS.length],
+          plan: 'Basic',
+          bio: 'Ethiopian & global markets trader on GebeyaView.',
+          joinedAt: Date.now(),
+          followers: 0,
+          following: 0,
+          ideasCount: 0,
+          scriptsCount: state.scripts.length,
+          passwordHash: simpleHash(password),
+        };
+        set({
+          accounts: [...state.accounts, account],
+          currentUser: account,
+        });
+        return { ok: true };
+      },
+
+      signIn: ({ identifier, password }) => {
+        const cleanId = identifier.trim().toLowerCase().replace(/^@/, '');
+        if (!cleanId || !password) return { ok: false, error: 'Enter your username/email and password.' };
+        const state = get();
+        const found = state.accounts.find(
+          (a) => a.username.toLowerCase() === cleanId || a.email.toLowerCase() === cleanId
+        );
+        if (!found) {
+          return { ok: false, error: 'No account found with that username or email.' };
+        }
+        if (found.passwordHash !== simpleHash(password)) {
+          return { ok: false, error: 'Incorrect password.' };
+        }
+        set({ currentUser: found });
+        return { ok: true };
+      },
+
+      signOut: () => set({ currentUser: null }),
+
+      updateProfile: (patch) =>
+        set((s) => {
+          if (!s.currentUser) return s;
+          const updated: UserAccount = { ...s.currentUser, ...patch };
+          return {
+            currentUser: updated,
+            accounts: s.accounts.map((a) => (a.id === updated.id ? updated : a)),
+          };
+        }),
 
       setTheme: (theme) => set({ theme }),
       setLanguage: (language) => set({ language }),
@@ -474,27 +610,37 @@ export const useTerminalStore = create<TerminalState>()(
           next[paneIndex] = symbolId;
           return { splitSymbols: next };
         }),
+      setSyncCrosshair: (syncCrosshair) => set({ syncCrosshair }),
+      setSyncTimeframe: (syncTimeframe) => set({ syncTimeframe }),
       saveLayout: (name) =>
-        set((s) => ({
-          savedLayouts: [
-            {
-              id: `layout-${Date.now()}`,
-              name: name.trim() || `Layout ${s.savedLayouts.length + 1}`,
-              splitMode: s.splitMode,
-              activeSymbol: s.activeSymbol,
-              timeframe: s.timeframe,
-              chartType: s.chartType,
-              indicators: { ...s.indicators },
-              updatedAt: Date.now(),
-            },
-            ...s.savedLayouts,
-          ],
-        })),
+        set((s) => {
+          const id = `layout-${Date.now()}`;
+          const finalName = name.trim() || `Layout ${s.savedLayouts.length + 1}`;
+          return {
+            activeLayoutId: id,
+            activeLayoutName: finalName,
+            savedLayouts: [
+              {
+                id,
+                name: finalName,
+                splitMode: s.splitMode,
+                activeSymbol: s.activeSymbol,
+                timeframe: s.timeframe,
+                chartType: s.chartType,
+                indicators: { ...s.indicators },
+                updatedAt: Date.now(),
+              },
+              ...s.savedLayouts,
+            ],
+          };
+        }),
       loadLayout: (id) =>
         set((s) => {
           const found = s.savedLayouts.find((l) => l.id === id);
           if (!found) return s;
           return {
+            activeLayoutId: found.id,
+            activeLayoutName: found.name,
             splitMode: found.splitMode,
             activeSymbol: found.activeSymbol,
             timeframe: found.timeframe,
@@ -502,15 +648,41 @@ export const useTerminalStore = create<TerminalState>()(
             indicators: { ...s.indicators, ...found.indicators },
           };
         }),
+      renameLayout: (id, name) =>
+        set((s) => {
+          const clean = name.trim();
+          if (!clean) return s;
+          return {
+            activeLayoutName: s.activeLayoutId === id ? clean : s.activeLayoutName,
+            savedLayouts: s.savedLayouts.map((l) =>
+              l.id === id ? { ...l, name: clean, updatedAt: Date.now() } : l
+            ),
+          };
+        }),
       deleteLayout: (id) =>
         set((s) => ({
+          activeLayoutId: s.activeLayoutId === id ? null : s.activeLayoutId,
+          activeLayoutName: s.activeLayoutId === id ? 'Unnamed' : s.activeLayoutName,
           savedLayouts: s.savedLayouts.filter((l) => l.id !== id),
         })),
+      setActiveLayoutName: (activeLayoutName) => set({ activeLayoutName }),
+      setLayoutAutosave: (layoutAutosave) => set({ layoutAutosave }),
+      setLayoutShareEnabled: (layoutShareEnabled) => set({ layoutShareEnabled }),
 
       toggleIndicator: (key) =>
         set((s) => ({
           indicators: { ...s.indicators, [key]: !s.indicators[key] },
         })),
+      resetAllIndicators: () =>
+        set({
+          indicators: { ...INITIAL_SETTINGS.indicators },
+        }),
+      toggleIndicatorsHidden: () =>
+        set((s) => ({ indicatorsHidden: !s.indicatorsHidden })),
+      togglePositionsHidden: () =>
+        set((s) => ({ positionsHidden: !s.positionsHidden })),
+      setLockVerticalCursorByTime: (lockVerticalCursorByTime) =>
+        set({ lockVerticalCursorByTime }),
       updateIndicatorColors: (patch) =>
         set((s) => ({
           indicatorColors: { ...s.indicatorColors, ...patch },
@@ -550,6 +722,7 @@ export const useTerminalStore = create<TerminalState>()(
 
       setDrawingToolbarOpen: () => set({ drawingToolbarOpen: true }),
       toggleDrawingToolbar: () => set({ drawingToolbarOpen: true }),
+      setDrawingsPanelVisible: (drawingsPanelVisible) => set({ drawingsPanelVisible }),
       setDrawingTool: (drawingTool) => set({ drawingTool }),
       toggleStayInDrawingMode: () =>
         set((s) => ({ stayInDrawingMode: !s.stayInDrawingMode })),
@@ -564,6 +737,10 @@ export const useTerminalStore = create<TerminalState>()(
           drawingsBySymbol: {
             ...s.drawingsBySymbol,
             [symbolId]: [...(s.drawingsBySymbol[symbolId] ?? []), drawing],
+          },
+          redoBySymbol: {
+            ...s.redoBySymbol,
+            [symbolId]: [],
           },
         })),
       updateDrawing: (symbolId, drawing) =>
@@ -605,10 +782,31 @@ export const useTerminalStore = create<TerminalState>()(
         set((s) => {
           const arr = s.drawingsBySymbol[symbolId] ?? [];
           if (arr.length === 0) return s;
+          const last = arr[arr.length - 1];
           return {
             drawingsBySymbol: {
               ...s.drawingsBySymbol,
               [symbolId]: arr.slice(0, -1),
+            },
+            redoBySymbol: {
+              ...s.redoBySymbol,
+              [symbolId]: [...(s.redoBySymbol[symbolId] ?? []), last],
+            },
+          };
+        }),
+      redoLastDrawing: (symbolId) =>
+        set((s) => {
+          const rArr = s.redoBySymbol[symbolId] ?? [];
+          if (rArr.length === 0) return s;
+          const item = rArr[rArr.length - 1];
+          return {
+            drawingsBySymbol: {
+              ...s.drawingsBySymbol,
+              [symbolId]: [...(s.drawingsBySymbol[symbolId] ?? []), item],
+            },
+            redoBySymbol: {
+              ...s.redoBySymbol,
+              [symbolId]: rArr.slice(0, -1),
             },
           };
         }),
@@ -616,6 +814,10 @@ export const useTerminalStore = create<TerminalState>()(
         set((s) => ({
           drawingsBySymbol: {
             ...s.drawingsBySymbol,
+            [symbolId]: [],
+          },
+          redoBySymbol: {
+            ...s.redoBySymbol,
             [symbolId]: [],
           },
         })),
@@ -641,6 +843,15 @@ export const useTerminalStore = create<TerminalState>()(
             favoritesBarOpen: next.length > 0 ? true : s.favoritesBarOpen,
           };
         }),
+      toggleFavoriteTimeframe: (tf) =>
+        set((s) => {
+          const exists = s.favoriteTimeframes.includes(tf);
+          if (exists && s.favoriteTimeframes.length <= 1) return s;
+          const next = exists
+            ? s.favoriteTimeframes.filter((t) => t !== tf)
+            : [...s.favoriteTimeframes, tf];
+          return { favoriteTimeframes: next };
+        }),
       toggleFavoritesBar: () =>
         set((s) => ({ favoritesBarOpen: !s.favoritesBarOpen })),
       setFavoritesBarPos: (favoritesBarPos) => set({ favoritesBarPos }),
@@ -652,6 +863,11 @@ export const useTerminalStore = create<TerminalState>()(
         })),
       removeAlert: (id) =>
         set((s) => ({ alerts: s.alerts.filter((a) => a.id !== id) })),
+      addAlertHistory: (entry) =>
+        set((s) => ({
+          alertHistory: [entry, ...s.alertHistory].slice(0, 100),
+        })),
+      clearAlertHistory: () => set({ alertHistory: [] }),
       addPosition: (pos) => set((s) => ({ positions: [pos, ...s.positions] })),
       reversePosition: (id, currentPrice) =>
         set((s) => ({
@@ -703,6 +919,7 @@ export const useTerminalStore = create<TerminalState>()(
       toggleWatchlist: () => set((s) => ({ watchlistOpen: !s.watchlistOpen })),
       setWatchlistWidth: (width) =>
         set({ watchlistWidth: Math.min(440, Math.max(240, width)) }),
+      setRightPanelTab: (rightPanelTab) => set({ rightPanelTab }),
 
       addSymbolToWatchlist: (symbolId) =>
         set((s) => {
@@ -711,6 +928,22 @@ export const useTerminalStore = create<TerminalState>()(
             : [...s.watchlist, symbolId];
           return {
             activeSymbol: symbolId,
+            watchlist: next,
+            watchlistsByName: {
+              ...s.watchlistsByName,
+              [s.activeWatchlistName]: next,
+            },
+          };
+        }),
+
+      toggleWatchlistSymbol: (symbolId) =>
+        set((s) => {
+          const exists = s.watchlist.includes(symbolId);
+          if (exists && s.watchlist.length <= 1) return s;
+          const next = exists
+            ? s.watchlist.filter((x) => x !== symbolId)
+            : [...s.watchlist, symbolId];
+          return {
             watchlist: next,
             watchlistsByName: {
               ...s.watchlistsByName,
@@ -836,6 +1069,13 @@ export const useTerminalStore = create<TerminalState>()(
             ...(persisted.asianSessionSettings ?? {}),
           },
           drawingsBySymbol: persisted.drawingsBySymbol ?? currentState.drawingsBySymbol,
+          splitSymbols:
+            Array.isArray(persisted.splitSymbols) && persisted.splitSymbols.length >= 6
+              ? persisted.splitSymbols
+              : [
+                  ...(persisted.splitSymbols ?? []),
+                  ...currentState.splitSymbols.slice((persisted.splitSymbols ?? []).length),
+                ].slice(0, 6),
         };
       },
     }

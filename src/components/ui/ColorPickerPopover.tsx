@@ -1,5 +1,5 @@
 import React, { useEffect, useRef, useState } from 'react';
-import { Palette } from 'lucide-react';
+import { Plus } from 'lucide-react';
 
 export type ColorPresetCategory =
   | 'canvas'
@@ -9,107 +9,42 @@ export type ColorPresetCategory =
   | 'session'
   | 'drawing';
 
-const PRESETS: Record<ColorPresetCategory, string[]> = {
-  canvas: [
-    '#0b0e14',
-    '#131722',
-    '#1e222d',
-    '#0f172a',
-    '#18181b',
-    '#000000',
-    '#ffffff',
-    '#f8fafc',
-    '#f1f5f9',
-    '#e2e8f0',
-    '#d1d5db',
-    '#1e293b',
-  ],
-  bull: [
-    '#089981',
-    '#26a69a',
-    '#22c55e',
-    '#10b981',
-    '#00e676',
-    '#2962ff',
-    '#06b6d4',
-    '#38bdf8',
-    '#facc15',
-    '#ffffff',
-  ],
-  bear: [
-    '#f23645',
-    '#ef5350',
-    '#ef4444',
-    '#dc2626',
-    '#ec4899',
-    '#f97316',
-    '#f59e0b',
-    '#a855f7',
-    '#6366f1',
-    '#787b86',
-  ],
-  indicator: [
-    '#2962ff',
-    '#3b82f6',
-    '#0ea5e9',
-    '#06b6d4',
-    '#22c55e',
-    '#089981',
-    '#eab308',
-    '#f59e0b',
-    '#f97316',
-    '#f23645',
-    '#ec4899',
-    '#a855f7',
-    '#ffffff',
-    '#787b86',
-  ],
-  session: [
-    '#2962ff',
-    '#089981',
-    '#f23645',
-    '#f59e0b',
-    '#eab308',
-    '#a855f7',
-    '#06b6d4',
-    '#22c55e',
-    '#ec4899',
-    '#64748b',
-  ],
-  drawing: [
-    '#2962ff',
-    '#f59e0b',
-    '#eab308',
-    '#089981',
-    '#f23645',
-    '#06b6d4',
-    '#a855f7',
-    '#ec4899',
-    '#ffffff',
-    '#787b86',
-  ],
-};
+// TradingView-precision 10x7 color matrix (grayscale row + 6 value tiers across 10 hues)
+const SPECTRUM_ROWS: string[][] = [
+  ['#ffffff', '#d1d4dc', '#b2b5be', '#9598a1', '#787b86', '#5d606b', '#434651', '#2a2e39', '#131722', '#000000'],
+  ['#f23645', '#ff9800', '#ffeb3b', '#4caf50', '#089981', '#00bcd4', '#2962ff', '#673ab7', '#9c27b0', '#e91e63'],
+  ['#fccbcd', '#ffe0b2', '#fff9c4', '#c8e6c9', '#ace5dc', '#b2ebf2', '#bbd9fb', '#d1c4e9', '#e1bee7', '#f8bbd0'],
+  ['#faa1a4', '#ffcc80', '#fff59d', '#a5d6a7', '#70ccbd', '#80deea', '#90bff9', '#b39ddb', '#ce93d8', '#f48fb1'],
+  ['#f77c80', '#ffb74d', '#fff176', '#81c784', '#42bdab', '#4dd0e1', '#5b9cf6', '#9575cd', '#ba68c8', '#f06292'],
+  ['#f7525f', '#ffa726', '#ffee58', '#66bb6a', '#26a69a', '#26c6da', '#3179f5', '#7e57c2', '#ab47bc', '#ec407a'],
+  ['#b22833', '#e65100', '#fbc02d', '#2e7d32', '#056656', '#00838f', '#1848cc', '#4527a0', '#6a1b9a', '#ad1457'],
+  ['#801922', '#bf360c', '#f57f17', '#1b5e20', '#03453a', '#006064', '#0c3299', '#311b92', '#4a148c', '#880e4f'],
+];
 
 interface ColorPickerPopoverProps {
   value: string;
   fallbackColor?: string;
   onChange: (color: string) => void;
-  presetCategory: ColorPresetCategory;
+  presetCategory?: ColorPresetCategory;
   allowAuto?: boolean;
   ariaLabel: string;
   compact?: boolean;
+  opacity?: number;
+  onOpacityChange?: (opacity: number) => void;
 }
 
 export const ColorPickerPopover: React.FC<ColorPickerPopoverProps> = ({
   value,
   fallbackColor = '#2962ff',
   onChange,
-  presetCategory,
   allowAuto = false,
   ariaLabel,
   compact = false,
+  opacity,
+  onOpacityChange,
 }) => {
   const [open, setOpen] = useState(false);
+  const [hexDraft, setHexDraft] = useState(value || fallbackColor);
   const [coords, setCoords] = useState<{ top: number; left: number }>({
     top: 0,
     left: 0,
@@ -118,16 +53,20 @@ export const ColorPickerPopover: React.FC<ColorPickerPopoverProps> = ({
   const popRef = useRef<HTMLDivElement>(null);
 
   const effectiveColor = value || fallbackColor;
-  const presets = PRESETS[presetCategory];
+  const hasOpacity = typeof opacity === 'number' && typeof onOpacityChange === 'function';
+
+  useEffect(() => {
+    setHexDraft(effectiveColor);
+  }, [effectiveColor]);
 
   const updatePosition = () => {
     if (!btnRef.current) return;
     const rect = btnRef.current.getBoundingClientRect();
-    const popW = 204;
-    const popH = 152;
+    const popW = 248;
+    const popH = hasOpacity ? 298 : 246;
     const left = Math.max(
       8,
-      Math.min(window.innerWidth - popW - 8, rect.right - popW)
+      Math.min(window.innerWidth - popW - 8, rect.left)
     );
     const fitsBelow = rect.bottom + popH + 8 <= window.innerHeight;
     const top = fitsBelow
@@ -139,7 +78,7 @@ export const ColorPickerPopover: React.FC<ColorPickerPopoverProps> = ({
   useEffect(() => {
     if (!open) return;
     updatePosition();
-    const onDocDown = (e: MouseEvent) => {
+    const onDocDown = (e: PointerEvent) => {
       const target = e.target as Node;
       if (
         popRef.current &&
@@ -150,16 +89,23 @@ export const ColorPickerPopover: React.FC<ColorPickerPopoverProps> = ({
         setOpen(false);
       }
     };
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') setOpen(false);
+    };
     const onScroll = () => updatePosition();
-    document.addEventListener('mousedown', onDocDown);
+    document.addEventListener('pointerdown', onDocDown);
+    window.addEventListener('keydown', onKey);
     window.addEventListener('resize', onScroll);
     window.addEventListener('scroll', onScroll, true);
     return () => {
-      document.removeEventListener('mousedown', onDocDown);
+      document.removeEventListener('pointerdown', onDocDown);
+      window.removeEventListener('keydown', onKey);
       window.removeEventListener('resize', onScroll);
       window.removeEventListener('scroll', onScroll, true);
     };
-  }, [open]);
+  }, [open, hasOpacity]);
+
+  const opacityFrac = hasOpacity ? Math.max(0, Math.min(100, opacity)) / 100 : 1;
 
   return (
     <>
@@ -170,12 +116,25 @@ export const ColorPickerPopover: React.FC<ColorPickerPopoverProps> = ({
         title={ariaLabel}
         onClick={() => setOpen((v) => !v)}
         className={`${
-          compact ? 'w-6 h-5' : 'w-7 h-6'
-        } rounded-[var(--radius-sm)] border border-[var(--border-strong)] cursor-pointer shrink-0 transition-transform hover:scale-105 relative overflow-hidden`}
-        style={{ backgroundColor: effectiveColor }}
+          compact ? 'w-6 h-6' : 'w-7 h-7'
+        } rounded-[6px] border cursor-pointer shrink-0 transition-all relative overflow-hidden ${
+          open
+            ? 'border-[var(--color-accent)] ring-2 ring-[var(--color-accent)]/45'
+            : 'border-[var(--border-strong)] hover:border-[var(--text-secondary)]'
+        }`}
+        style={{
+          backgroundImage:
+            'linear-gradient(45deg, rgba(128,128,128,0.22) 25%, transparent 25%), linear-gradient(-45deg, rgba(128,128,128,0.22) 25%, transparent 25%), linear-gradient(45deg, transparent 75%, rgba(128,128,128,0.22) 75%), linear-gradient(-45deg, transparent 75%, rgba(128,128,128,0.22) 75%)',
+          backgroundSize: '8px 8px',
+          backgroundPosition: '0 0, 0 4px, 4px -4px, -4px 0',
+        }}
       >
+        <span
+          className="absolute inset-0"
+          style={{ backgroundColor: effectiveColor, opacity: opacityFrac }}
+        />
         {allowAuto && !value && (
-          <span className="absolute inset-0 flex items-center justify-center text-[8px] font-bold text-white/90 bg-black/25">
+          <span className="absolute inset-0 flex items-center justify-center text-[9px] font-bold text-white bg-black/35">
             A
           </span>
         )}
@@ -185,64 +144,83 @@ export const ColorPickerPopover: React.FC<ColorPickerPopoverProps> = ({
         <div
           ref={popRef}
           style={{ top: coords.top, left: coords.left }}
-          className="fixed z-[80] w-[204px] rounded-[var(--radius-md)] bg-[var(--bg-popover)] border border-[var(--border-subtle)] shadow-[var(--shadow-popover)] p-2.5 space-y-2"
+          onPointerDown={(e) => e.stopPropagation()}
+          className="fixed z-[115] w-[248px] rounded-[var(--radius-md)] glass-menu p-3 space-y-2.5 select-none"
         >
-          <div className="flex items-center justify-between">
-            <span className="text-[10px] font-semibold uppercase tracking-wider text-[var(--text-muted)]">
-              Suggested Colors
-            </span>
-            <span className="text-[10px] font-mono-num text-[var(--text-muted)]">
-              {value ? value.toUpperCase() : 'AUTO'}
-            </span>
+          {/* Spectrum 10x8 Swatch Grid */}
+          <div className="space-y-1">
+            {SPECTRUM_ROWS.map((row, rIdx) => (
+              <div
+                key={rIdx}
+                className={`grid grid-cols-10 gap-1 ${rIdx === 0 ? 'pb-1' : ''}`}
+              >
+                {row.map((col) => {
+                  const selected =
+                    effectiveColor.toLowerCase() === col.toLowerCase() &&
+                    (!allowAuto || Boolean(value));
+                  return (
+                    <button
+                      key={`${rIdx}-${col}`}
+                      type="button"
+                      title={col.toUpperCase()}
+                      aria-label={`Select color ${col}`}
+                      onClick={() => {
+                        onChange(col);
+                        if (!hasOpacity) setOpen(false);
+                      }}
+                      className={`w-[18px] h-[18px] rounded-[3px] cursor-pointer transition-transform hover:scale-110 ${
+                        selected
+                          ? 'ring-2 ring-white shadow-[0_0_0_1px_#2962ff]'
+                          : 'border border-white/10'
+                      }`}
+                      style={{ backgroundColor: col }}
+                    />
+                  );
+                })}
+              </div>
+            ))}
           </div>
 
-          <div className="grid grid-cols-6 gap-1.5">
-            {presets.map((col) => {
-              const selected =
-                effectiveColor.toLowerCase() === col.toLowerCase() &&
-                (!allowAuto || Boolean(value));
-              return (
-                <button
-                  key={col}
-                  type="button"
-                  title={col}
-                  aria-label={`Select color ${col}`}
-                  onClick={() => {
-                    onChange(col);
-                    setOpen(false);
-                  }}
-                  className={`w-6 h-6 rounded-[var(--radius-sm)] border cursor-pointer transition-transform hover:scale-110 ${
-                    selected
-                      ? 'ring-2 ring-[var(--color-accent)] border-white'
-                      : 'border-[var(--border-default)]'
-                  }`}
-                  style={{ backgroundColor: col }}
+          <div className="border-t border-[var(--border-subtle)] pt-2 flex items-center justify-between gap-2">
+            <div className="flex items-center gap-1.5 min-w-0">
+              <label
+                title="Pick custom color"
+                className="w-6 h-6 rounded-[4px] bg-[var(--bg-input)] border border-[var(--border-default)] hover:border-[var(--border-strong)] flex items-center justify-center cursor-pointer relative overflow-hidden shrink-0"
+              >
+                <Plus className="w-3.5 h-3.5 text-[var(--text-primary)] pointer-events-none" />
+                <input
+                  type="color"
+                  aria-label={`${ariaLabel} custom`}
+                  value={/^#[0-9a-f]{6}$/i.test(effectiveColor) ? effectiveColor : '#2962ff'}
+                  onChange={(e) => onChange(e.target.value)}
+                  className="absolute inset-0 opacity-0 cursor-pointer"
                 />
-              );
-            })}
-          </div>
+              </label>
 
-          <div className="pt-1.5 border-t border-[var(--border-subtle)] flex items-center justify-between gap-1.5">
-            <label className="flex items-center gap-1.5 px-2 py-1 rounded-[var(--radius-sm)] bg-[var(--bg-input)] border border-[var(--border-default)] hover:border-[var(--border-strong)] cursor-pointer text-[11px] text-[var(--text-primary)]">
-              <Palette className="w-3 h-3 text-[var(--text-secondary)]" />
-              <span>Custom</span>
               <input
-                type="color"
-                aria-label={`${ariaLabel} custom`}
-                value={effectiveColor}
-                onChange={(e) => onChange(e.target.value)}
-                className="w-4 h-4 p-0 border-0 bg-transparent cursor-pointer"
+                type="text"
+                aria-label="Hex color code"
+                value={hexDraft.toUpperCase()}
+                onChange={(e) => {
+                  const raw = e.target.value;
+                  setHexDraft(raw);
+                  if (/^#[0-9a-f]{6}$/i.test(raw)) {
+                    onChange(raw.toLowerCase());
+                  }
+                }}
+                onBlur={() => setHexDraft(effectiveColor)}
+                className="w-[74px] h-6 px-1.5 rounded-[4px] bg-[var(--bg-input)] border border-[var(--border-subtle)] text-[11.5px] font-mono-num text-[var(--text-primary)] focus:outline-none focus:border-[var(--color-accent)]"
               />
-            </label>
+            </div>
 
             {allowAuto && (
               <button
                 type="button"
                 onClick={() => {
                   onChange('');
-                  setOpen(false);
+                  if (!hasOpacity) setOpen(false);
                 }}
-                className={`px-2 py-1 rounded-[var(--radius-sm)] text-[11px] cursor-pointer transition-colors ${
+                className={`px-2 h-6 rounded-[4px] text-[11.5px] cursor-pointer transition-colors ${
                   !value
                     ? 'bg-[var(--color-accent-soft)] text-[var(--color-accent)] font-medium'
                     : 'bg-[var(--bg-elevated)] text-[var(--text-secondary)] hover:text-[var(--text-primary)]'
@@ -252,6 +230,26 @@ export const ColorPickerPopover: React.FC<ColorPickerPopoverProps> = ({
               </button>
             )}
           </div>
+
+          {hasOpacity && (
+            <div className="pt-1 border-t border-[var(--border-subtle)] space-y-1">
+              <div className="flex items-center justify-between text-[11.5px]">
+                <span className="text-[var(--text-secondary)]">Opacity</span>
+                <span className="font-mono-num text-[var(--text-primary)]">{opacity}%</span>
+              </div>
+              <div className="flex items-center gap-2">
+                <input
+                  type="range"
+                  min={0}
+                  max={100}
+                  aria-label={`${ariaLabel} opacity`}
+                  value={opacity}
+                  onChange={(e) => onOpacityChange?.(Number(e.target.value))}
+                  className="tv-slider flex-1"
+                />
+              </div>
+            </div>
+          )}
         </div>
       )}
     </>

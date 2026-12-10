@@ -3,6 +3,7 @@ import {
   Activity,
   Bell,
   CandlestickChart,
+  ChevronDown,
   Clock,
   Database,
   LayoutGrid,
@@ -34,6 +35,7 @@ import {
 } from '../../types/market';
 import { TIMEZONE_OPTIONS, TimezoneId } from '../../utils/timezone';
 import { Button } from '../ui/Button';
+import { Checkbox } from '../ui/Checkbox';
 import { ColorPickerPopover } from '../ui/ColorPickerPopover';
 import { Select } from '../ui/Select';
 
@@ -59,12 +61,12 @@ const SettingRow: React.FC<{
   hint?: string;
   children: React.ReactNode;
 }> = ({ label, hint, children }) => (
-  <div className="flex items-center justify-between gap-3 py-2">
+  <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 sm:gap-3 py-2.5">
     <div className="min-w-0">
-      <div className="text-[12px] text-[var(--text-primary)]">{label}</div>
-      {hint && <div className="text-[11px] text-[var(--text-muted)]">{hint}</div>}
+      <div className="text-[13.5px] font-medium text-[var(--text-primary)]">{label}</div>
+      {hint && <div className="text-[12px] text-[var(--text-muted)]">{hint}</div>}
     </div>
-    <div className="shrink-0 flex items-center gap-2 flex-wrap justify-end">{children}</div>
+    <div className="min-w-0 max-w-full flex items-center gap-2 flex-wrap sm:justify-end">{children}</div>
   </div>
 );
 
@@ -73,13 +75,13 @@ const ToggleBox: React.FC<{
   onChange: (checked: boolean) => void;
   ariaLabel: string;
 }> = ({ checked, onChange, ariaLabel }) => (
-  <input
-    type="checkbox"
-    aria-label={ariaLabel}
-    checked={checked}
-    onChange={(e) => onChange(e.target.checked)}
-    className="w-4 h-4 accent-[var(--color-accent)] cursor-pointer"
-  />
+  <Checkbox ariaLabel={ariaLabel} checked={checked} onChange={onChange} />
+);
+
+const SectionLabel: React.FC<{ children: React.ReactNode }> = ({ children }) => (
+  <div className="pt-3 pb-1 text-[11px] font-semibold uppercase tracking-wider text-[var(--text-muted)]">
+    {children}
+  </div>
 );
 
 function formatHHMM(h: number, m: number): string {
@@ -125,21 +127,55 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
   const [activeTab, setActiveTab] = useState<SettingsTab>(initialTab ?? 'symbol');
   const [tplName, setTplName] = useState('');
   const [tplIncludeInterval, setTplIncludeInterval] = useState(false);
+  const [footerTplOpen, setFooterTplOpen] = useState(false);
+  const [footerTplName, setFooterTplName] = useState('');
+  const snapshotRef = React.useRef<Record<string, unknown> | null>(null);
 
   useEffect(() => {
-    if (open && initialTab) {
-      setActiveTab(initialTab);
+    if (open) {
+      const s = useTerminalStore.getState();
+      snapshotRef.current = {
+        theme: s.theme,
+        language: s.language,
+        timezoneId: s.timezoneId,
+        chartType: s.chartType,
+        chartSettings: { ...s.chartSettings },
+        upColor: s.upColor,
+        downColor: s.downColor,
+        showGrid: s.showGrid,
+        drawingsLocked: s.drawingsLocked,
+        indicators: { ...s.indicators },
+        indicatorColors: { ...s.indicatorColors },
+        asianSessionSettings: { ...s.asianSessionSettings },
+        dataSource: s.dataSource,
+        lowBandwidth: s.lowBandwidth,
+      };
+      setFooterTplOpen(false);
+      if (initialTab) setActiveTab(initialTab);
     }
   }, [open, initialTab]);
+
+  const handleCancel = React.useCallback(() => {
+    if (snapshotRef.current) {
+      useTerminalStore.setState(snapshotRef.current);
+      snapshotRef.current = null;
+    }
+    onClose();
+  }, [onClose]);
+
+  const handleOk = React.useCallback(() => {
+    snapshotRef.current = null;
+    onClose();
+  }, [onClose]);
 
   useEffect(() => {
     if (!open) return;
     const onKey = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') onClose();
+      if (e.key === 'Escape') handleCancel();
     };
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
-  }, [open, onClose]);
+  }, [open, handleCancel]);
 
   if (!open) return null;
 
@@ -198,21 +234,21 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
       role="dialog"
       aria-modal="true"
       aria-label="Chart settings"
-      className="fixed inset-0 z-50 bg-black/60 flex items-center justify-center p-2 sm:p-4 touch-none overflow-hidden"
+      className="fixed inset-0 z-50 glass-backdrop flex items-center justify-center p-1.5 sm:p-4 touch-none overflow-hidden"
       onClick={(e) => {
-        if (e.target === e.currentTarget) onClose();
+        if (e.target === e.currentTarget) handleCancel();
       }}
     >
       <div
-        className="w-full max-w-[740px] max-h-[88vh] rounded-[var(--radius-lg)] bg-[var(--bg-popover)] shadow-[var(--shadow-modal)] flex flex-col overflow-hidden touch-auto"
+        className="w-full max-w-[740px] max-h-[90dvh] sm:max-h-[88vh] rounded-[var(--radius-lg)] glass-modal flex flex-col overflow-hidden touch-auto"
         onClick={(e) => e.stopPropagation()}
       >
         {/* Header */}
         <div className="px-4 py-3 border-b border-[var(--border-subtle)] flex items-center justify-between shrink-0">
-          <h2 className="text-[14px] font-semibold text-[var(--text-primary)] m-0">
+          <h2 className="text-[15px] font-semibold text-[var(--text-primary)] m-0">
             {t(language, 'settings')}
           </h2>
-          <Button size="xs" onClick={onClose} aria-label="Close settings">
+          <Button size="xs" onClick={handleCancel} aria-label="Close settings">
             <X className="w-4 h-4" />
           </Button>
         </div>
@@ -221,7 +257,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
         <div className="flex-1 min-h-0 flex flex-col sm:flex-row overflow-hidden">
           <nav
             aria-label="Settings sections"
-            className="sm:w-44 bg-[var(--bg-elevated)] border-b sm:border-b-0 sm:border-r border-[var(--border-subtle)] p-1.5 flex sm:flex-col gap-0.5 overflow-x-auto shrink-0"
+            className="sm:w-48 bg-[var(--bg-elevated)]/60 border-b sm:border-b-0 sm:border-r border-[var(--border-subtle)] p-2 flex sm:flex-col gap-1 overflow-x-auto no-scrollbar shrink-0"
           >
             {tabs.map((tab) => {
               const active = activeTab === tab.id;
@@ -230,9 +266,9 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                   key={tab.id}
                   type="button"
                   onClick={() => setActiveTab(tab.id)}
-                  className={`px-2.5 py-2 rounded-[var(--radius-sm)] flex items-center gap-2 text-[12px] font-medium whitespace-nowrap cursor-pointer transition-colors ${
+                  className={`px-3 py-2 rounded-[6px] flex items-center gap-2 text-[13px] font-medium whitespace-nowrap cursor-pointer transition-colors shrink-0 ${
                     active
-                      ? 'bg-[var(--color-accent-soft)] text-[var(--color-accent)]'
+                      ? 'bg-[var(--bg-active)] text-[var(--text-primary)]'
                       : 'text-[var(--text-secondary)] hover:text-[var(--text-primary)] hover:bg-[var(--bg-hover)]'
                   }`}
                 >
@@ -244,9 +280,10 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
           </nav>
 
           {/* Active Tab Content */}
-          <div className="flex-1 overflow-y-auto overscroll-contain p-4 divide-y divide-[var(--border-subtle)]/50">
+          <div className="flex-1 overflow-y-auto overscroll-contain px-3 sm:px-4 pb-3 divide-y divide-[var(--border-subtle)]/45">
             {activeTab === 'symbol' && (
               <>
+                <SectionLabel>Candles &amp; Chart Style</SectionLabel>
                 <SettingRow label="Chart type">
                   <Select
                     aria-label="Chart type"
@@ -594,19 +631,14 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                   <ColorPickerPopover
                     ariaLabel="Status background color"
                     value={chartSettings.statusBgColor}
+                    opacity={chartSettings.statusBgOpacity}
+                    onOpacityChange={(v) => updateChartSettings({ statusBgOpacity: v })}
                     presetCategory="canvas"
                     onChange={(v) => updateChartSettings({ statusBgColor: v })}
                   />
-                  <input
-                    type="range"
-                    min={10}
-                    max={95}
-                    value={chartSettings.statusBgOpacity}
-                    onChange={(e) =>
-                      updateChartSettings({ statusBgOpacity: Number(e.target.value) })
-                    }
-                    className="w-20 accent-[var(--color-accent)] cursor-pointer"
-                  />
+                  <span className="font-mono-num text-[12px] text-[var(--text-secondary)] w-9 text-right">
+                    {chartSettings.statusBgOpacity}%
+                  </span>
                 </SettingRow>
               </>
             )}
@@ -728,75 +760,39 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                 </SettingRow>
 
                 <SettingRow label="Labels on price scale">
-                  <label className="inline-flex items-center gap-1 text-[11px]">
-                    <input
-                      type="checkbox"
-                      checked={chartSettings.showLastPriceLabel}
-                      onChange={(e) =>
-                        updateChartSettings({ showLastPriceLabel: e.target.checked })
-                      }
-                      className="accent-[var(--color-accent)]"
-                    />
-                    <span>Last</span>
-                  </label>
-                  <label className="inline-flex items-center gap-1 text-[11px]">
-                    <input
-                      type="checkbox"
-                      checked={chartSettings.showPrevCloseLabel}
-                      onChange={(e) =>
-                        updateChartSettings({ showPrevCloseLabel: e.target.checked })
-                      }
-                      className="accent-[var(--color-accent)]"
-                    />
-                    <span>Prev Close</span>
-                  </label>
-                  <label className="inline-flex items-center gap-1 text-[11px]">
-                    <input
-                      type="checkbox"
-                      checked={chartSettings.showHighLowLabels}
-                      onChange={(e) =>
-                        updateChartSettings({ showHighLowLabels: e.target.checked })
-                      }
-                      className="accent-[var(--color-accent)]"
-                    />
-                    <span>Hi/Lo</span>
-                  </label>
-                  <label className="inline-flex items-center gap-1 text-[11px]">
-                    <input
-                      type="checkbox"
-                      checked={chartSettings.showIndicatorScaleLabels}
-                      onChange={(e) =>
-                        updateChartSettings({ showIndicatorScaleLabels: e.target.checked })
-                      }
-                      className="accent-[var(--color-accent)]"
-                    />
-                    <span>Indicators</span>
-                  </label>
+                  <Checkbox
+                    label="Last"
+                    checked={chartSettings.showLastPriceLabel}
+                    onChange={(c) => updateChartSettings({ showLastPriceLabel: c })}
+                  />
+                  <Checkbox
+                    label="Prev Close"
+                    checked={chartSettings.showPrevCloseLabel}
+                    onChange={(c) => updateChartSettings({ showPrevCloseLabel: c })}
+                  />
+                  <Checkbox
+                    label="Hi/Lo"
+                    checked={chartSettings.showHighLowLabels}
+                    onChange={(c) => updateChartSettings({ showHighLowLabels: c })}
+                  />
+                  <Checkbox
+                    label="Indicators"
+                    checked={chartSettings.showIndicatorScaleLabels}
+                    onChange={(c) => updateChartSettings({ showIndicatorScaleLabels: c })}
+                  />
                 </SettingRow>
 
                 <SettingRow label="No overlapping labels / Plus button">
-                  <label className="inline-flex items-center gap-1 text-[11px]">
-                    <input
-                      type="checkbox"
-                      checked={chartSettings.noOverlappingLabels}
-                      onChange={(e) =>
-                        updateChartSettings({ noOverlappingLabels: e.target.checked })
-                      }
-                      className="accent-[var(--color-accent)]"
-                    />
-                    <span>No overlap</span>
-                  </label>
-                  <label className="inline-flex items-center gap-1 text-[11px]">
-                    <input
-                      type="checkbox"
-                      checked={chartSettings.showPlusButton}
-                      onChange={(e) =>
-                        updateChartSettings({ showPlusButton: e.target.checked })
-                      }
-                      className="accent-[var(--color-accent)]"
-                    />
-                    <span>+ Quick Alert</span>
-                  </label>
+                  <Checkbox
+                    label="No overlap"
+                    checked={chartSettings.noOverlappingLabels}
+                    onChange={(c) => updateChartSettings({ noOverlappingLabels: c })}
+                  />
+                  <Checkbox
+                    label="+ Quick Alert"
+                    checked={chartSettings.showPlusButton}
+                    onChange={(c) => updateChartSettings({ showPlusButton: c })}
+                  />
                 </SettingRow>
 
                 <SettingRow label="Countdown to bar close">
@@ -835,28 +831,16 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                     ]}
                     className="w-20"
                   />
-                  <label className="inline-flex items-center gap-1 text-[11px]">
-                    <input
-                      type="checkbox"
-                      checked={chartSettings.showWeekdays}
-                      onChange={(e) =>
-                        updateChartSettings({ showWeekdays: e.target.checked })
-                      }
-                      className="accent-[var(--color-accent)]"
-                    />
-                    <span>Day</span>
-                  </label>
-                  <label className="inline-flex items-center gap-1 text-[11px]">
-                    <input
-                      type="checkbox"
-                      checked={chartSettings.showSeconds}
-                      onChange={(e) =>
-                        updateChartSettings({ showSeconds: e.target.checked })
-                      }
-                      className="accent-[var(--color-accent)]"
-                    />
-                    <span>Sec</span>
-                  </label>
+                  <Checkbox
+                    label="Day"
+                    checked={chartSettings.showWeekdays}
+                    onChange={(c) => updateChartSettings({ showWeekdays: c })}
+                  />
+                  <Checkbox
+                    label="Sec"
+                    checked={chartSettings.showSeconds}
+                    onChange={(c) => updateChartSettings({ showSeconds: c })}
+                  />
                 </SettingRow>
 
                 <SettingRow label="Pin chart to left on interval change">
@@ -1081,11 +1065,12 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                       updateChartSettings({ scaleFontSize: Number(e.target.value) })
                     }
                     options={[
-                      { value: '10', label: '10 px' },
                       { value: '11', label: '11 px' },
                       { value: '12', label: '12 px' },
                       { value: '13', label: '13 px' },
                       { value: '14', label: '14 px' },
+                      { value: '15', label: '15 px' },
+                      { value: '16', label: '16 px' },
                     ]}
                     className="w-24"
                   />
@@ -1112,25 +1097,17 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                     onChange={(e) =>
                       updateChartSettings({ watermarkText: e.target.value })
                     }
-                    className="w-24 h-7 px-2 rounded-[var(--radius-sm)] bg-[var(--bg-input)] border border-[var(--border-default)] text-[11px]"
+                    className="w-28 h-8 px-2.5 rounded-[var(--radius-sm)] bg-[var(--bg-input)] border border-[var(--border-default)] text-[13px]"
                   />
                   <ColorPickerPopover
                     ariaLabel="Watermark color"
                     value={chartSettings.watermarkColor}
                     fallbackColor="#9aa3b5"
+                    opacity={chartSettings.watermarkOpacity}
+                    onOpacityChange={(v) => updateChartSettings({ watermarkOpacity: v })}
                     presetCategory="canvas"
                     allowAuto
                     onChange={(v) => updateChartSettings({ watermarkColor: v })}
-                  />
-                  <input
-                    type="range"
-                    min={2}
-                    max={30}
-                    value={chartSettings.watermarkOpacity}
-                    onChange={(e) =>
-                      updateChartSettings({ watermarkOpacity: Number(e.target.value) })
-                    }
-                    className="w-16 accent-[var(--color-accent)] cursor-pointer"
                   />
                 </SettingRow>
 
@@ -1302,7 +1279,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
               <>
                 {/* Indicator Templates */}
                 <div className="pb-3 space-y-2">
-                  <div className="text-[11px] font-semibold uppercase tracking-wider text-[var(--text-muted)]">
+                  <div className="text-[12px] font-semibold uppercase tracking-wider text-[var(--text-muted)]">
                     Indicator Templates
                   </div>
                   <div className="flex items-center gap-2 flex-wrap">
@@ -1311,17 +1288,13 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                       placeholder="Template name..."
                       value={tplName}
                       onChange={(e) => setTplName(e.target.value)}
-                      className="flex-1 min-w-[140px] h-7 px-2 rounded-[var(--radius-sm)] bg-[var(--bg-input)] border border-[var(--border-default)] text-[11px]"
+                      className="flex-1 min-w-[140px] h-8 px-2.5 rounded-[var(--radius-sm)] bg-[var(--bg-input)] border border-[var(--border-default)] text-[13px]"
                     />
-                    <label className="inline-flex items-center gap-1 text-[11px] text-[var(--text-secondary)]">
-                      <input
-                        type="checkbox"
-                        checked={tplIncludeInterval}
-                        onChange={(e) => setTplIncludeInterval(e.target.checked)}
-                        className="accent-[var(--color-accent)]"
-                      />
-                      <span>Save interval ({timeframe})</span>
-                    </label>
+                    <Checkbox
+                      label={`Save interval (${timeframe})`}
+                      checked={tplIncludeInterval}
+                      onChange={setTplIncludeInterval}
+                    />
                     <Button
                       size="xs"
                       variant="primary"
@@ -1341,7 +1314,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                       {indicatorTemplates.map((tpl) => (
                         <div
                           key={tpl.id}
-                          className="inline-flex items-center gap-1 px-2 py-1 rounded-[var(--radius-sm)] bg-[var(--bg-elevated)] border border-[var(--border-subtle)] text-[11px]"
+                          className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-[var(--radius-sm)] bg-[var(--bg-elevated)] border border-[var(--border-subtle)] text-[12.5px]"
                         >
                           <button
                             type="button"
@@ -1510,22 +1483,16 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                   <ColorPickerPopover
                     ariaLabel="Asian session fill color"
                     value={asianSessionSettings.fillColor}
+                    opacity={Math.round(asianSessionSettings.fillOpacity * 100)}
+                    onOpacityChange={(pct) =>
+                      updateAsianSessionSettings({ fillOpacity: pct / 100 })
+                    }
                     presetCategory="session"
                     onChange={(v) => updateAsianSessionSettings({ fillColor: v })}
                   />
-                  <input
-                    type="range"
-                    min={5}
-                    max={45}
-                    value={Math.round(asianSessionSettings.fillOpacity * 100)}
-                    onChange={(e) =>
-                      updateAsianSessionSettings({
-                        fillOpacity: Number(e.target.value) / 100,
-                      })
-                    }
-                    aria-label="Asian session shading opacity"
-                    className="w-20 accent-[var(--color-accent)] cursor-pointer"
-                  />
+                  <span className="font-mono-num text-[12px] text-[var(--text-secondary)] w-9 text-right">
+                    {Math.round(asianSessionSettings.fillOpacity * 100)}%
+                  </span>
                 </SettingRow>
 
                 <SettingRow label="ARH / ARL horizontal rays" hint="Asian Range High & Low">
@@ -1609,15 +1576,15 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                   />
                 </SettingRow>
 
-                <div className="pt-3 space-y-1.5 text-[11px] text-[var(--text-secondary)]">
-                  <div className="text-[11px] font-semibold uppercase tracking-wider text-[var(--text-muted)]">
+                <div className="pt-3 space-y-2 text-[13px] text-[var(--text-secondary)]">
+                  <div className="text-[12px] font-semibold uppercase tracking-wider text-[var(--text-muted)]">
                     Quick Guide & Shortcuts
                   </div>
                   <p className="m-0">
                     • <strong>Drawings:</strong> Unlocked by default — drag any point or shape to adjust. Right-click or double-click any drawing for full Object Properties, Z-order, or Lock toggle.
                   </p>
                   <p className="m-0">
-                    • <strong>Keyboard:</strong> <kbd className="px-1 py-0.5 bg-[var(--bg-elevated)] rounded">Cmd/Ctrl+K</kbd> or <kbd className="px-1 py-0.5 bg-[var(--bg-elevated)] rounded">/</kbd> Symbol Search, <kbd className="px-1 py-0.5 bg-[var(--bg-elevated)] rounded">Esc</kbd> cancel drawing, <kbd className="px-1 py-0.5 bg-[var(--bg-elevated)] rounded">Del</kbd> delete selected drawing.
+                    • <strong>Keyboard:</strong> <kbd className="px-1.5 py-0.5 bg-[var(--bg-elevated)] rounded text-[12px]">Cmd/Ctrl+K</kbd> or <kbd className="px-1.5 py-0.5 bg-[var(--bg-elevated)] rounded text-[12px]">/</kbd> Symbol Search, <kbd className="px-1.5 py-0.5 bg-[var(--bg-elevated)] rounded text-[12px]">Esc</kbd> cancel drawing, <kbd className="px-1.5 py-0.5 bg-[var(--bg-elevated)] rounded text-[12px]">Del</kbd> delete selected drawing.
                   </p>
                   <p className="m-0">
                     • <strong>Favorites:</strong> Star any tool in the left rail flyout to add it to the movable Floating Favorites Bar.
@@ -1628,15 +1595,81 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
           </div>
         </div>
 
-        {/* Footer */}
-        <div className="px-4 py-3 border-t border-[var(--border-subtle)] bg-[var(--bg-elevated)] flex items-center justify-between shrink-0">
-          <Button size="sm" variant="secondary" onClick={resetPreferences}>
-            <RotateCcw className="w-3.5 h-3.5" />
-            <span>{t(language, 'resetPreferences')}</span>
-          </Button>
-          <Button size="sm" variant="primary" onClick={onClose}>
-            {t(language, 'done')}
-          </Button>
+        {/* Footer: Template v on left, Cancel / Ok on right */}
+        <div className="px-4 py-3 border-t border-[var(--border-subtle)] bg-[var(--bg-elevated)]/55 flex items-center justify-between gap-2 shrink-0">
+          <div className="relative">
+            <Button
+              size="sm"
+              variant="secondary"
+              onClick={() => setFooterTplOpen((v) => !v)}
+            >
+              <span>Template</span>
+              <ChevronDown className="w-3.5 h-3.5" />
+            </Button>
+
+            {footerTplOpen && (
+              <div className="absolute left-0 bottom-full mb-1.5 w-64 max-w-[calc(100vw-32px)] rounded-[var(--radius-md)] glass-menu py-1.5 z-50">
+                <button
+                  type="button"
+                  onClick={() => {
+                    resetPreferences();
+                    setFooterTplOpen(false);
+                  }}
+                  className="w-full px-3 py-2 flex items-center gap-2 text-[13px] text-left text-[var(--text-primary)] hover:bg-[var(--bg-hover)] cursor-pointer"
+                >
+                  <RotateCcw className="w-4 h-4 text-[var(--text-secondary)]" />
+                  <span>Apply defaults</span>
+                </button>
+                <form
+                  onSubmit={(e) => {
+                    e.preventDefault();
+                    saveIndicatorTemplate(
+                      footerTplName || `Preset ${indicatorTemplates.length + 1}`
+                    );
+                    setFooterTplName('');
+                  }}
+                  className="px-2.5 py-1.5 flex items-center gap-1.5 border-t border-[var(--border-subtle)] mt-1"
+                >
+                  <input
+                    type="text"
+                    placeholder="Save as..."
+                    value={footerTplName}
+                    onChange={(e) => setFooterTplName(e.target.value)}
+                    className="flex-1 min-w-0 h-8 px-2 rounded bg-[var(--bg-input)] border border-[var(--border-default)] text-[13px]"
+                  />
+                  <Button type="submit" size="xs" variant="primary" className="h-8">
+                    Save
+                  </Button>
+                </form>
+                {indicatorTemplates.length > 0 && (
+                  <div className="border-t border-[var(--border-subtle)] mt-1 pt-1 max-h-36 overflow-y-auto">
+                    {indicatorTemplates.map((tpl) => (
+                      <button
+                        key={tpl.id}
+                        type="button"
+                        onClick={() => {
+                          applyIndicatorTemplate(tpl.id);
+                          setFooterTplOpen(false);
+                        }}
+                        className="w-full px-3 py-2 text-left text-[13px] text-[var(--text-primary)] hover:bg-[var(--bg-hover)] truncate cursor-pointer"
+                      >
+                        {tpl.name}
+                      </button>
+                    ))}
+                  </div>
+                )}
+              </div>
+            )}
+          </div>
+
+          <div className="flex items-center gap-2">
+            <Button size="sm" variant="secondary" onClick={handleCancel}>
+              Cancel
+            </Button>
+            <Button size="sm" variant="primary" onClick={handleOk}>
+              Ok
+            </Button>
+          </div>
         </div>
       </div>
     </div>

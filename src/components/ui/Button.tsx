@@ -15,12 +15,13 @@ export const Button: React.FC<ButtonProps> = ({
   type = 'button',
   ...rest
 }) => {
+  const hasCustomPadding = /\b(?:px|p)-/.test(className);
   const sizeClasses =
     size === 'xs'
-      ? 'h-7 px-2 text-[11px]'
+      ? `h-8 sm:h-7 ${hasCustomPadding ? '' : 'px-2.5'} text-[12.5px] sm:text-[12px]`
       : size === 'sm'
-      ? 'h-8 px-2.5 text-[12px]'
-      : 'h-9 px-3.5 text-[13px]';
+      ? `h-9 sm:h-8 ${hasCustomPadding ? '' : 'px-3'} text-[13.5px] sm:text-[13px]`
+      : `h-10 sm:h-9 ${hasCustomPadding ? '' : 'px-4'} text-[14.5px] sm:text-[14px]`;
 
   const variantClasses = active
     ? 'bg-[var(--color-accent-soft)] text-[var(--color-accent)] border border-transparent'

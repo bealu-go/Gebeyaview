@@ -24,11 +24,13 @@ import {
   IndicatorSettings,
   PineScriptItem,
   PriceAlert,
+  ReplayTrade,
   SimulatedPosition,
   ThemeMode,
   Timeframe,
 } from '../../types/market';
 import { formatWithPrecision, transformCandlesForType } from '../../utils/chartTransforms';
+import { evaluateFormulaPlots } from '../../utils/formulaEngine';
 import {
   computeATR,
   computeAwesomeOscillator,
@@ -81,8 +83,13 @@ interface LightweightChartCanvasProps {
   drawings: ChartDrawing[];
   drawingsLocked: boolean;
   drawingsHidden: boolean;
+  indicatorsHidden?: boolean;
   fitSignal: number;
   zoomRequest: { seq: number; dir: 'in' | 'out' } | null;
+  rangeRequest?: { seq: number; rangeId: '1D' | '5D' | '1M' | '3M' | '6M' | 'YTD' | '1Y' | '5Y' | 'ALL' } | null;
+  replayTrades?: ReplayTrade[];
+  syncedCrosshairTime?: number | null;
+  onCrosshairTimeChange?: (timeSec: number | null) => void;
   onAddDrawing: (drawing: ChartDrawing) => void;
   onUpdateDrawing: (drawing: ChartDrawing) => void;
   onRemoveDrawing: (id: string) => void;
@@ -91,6 +98,7 @@ interface LightweightChartCanvasProps {
   onSetDrawingTool: (tool: DrawingToolMode) => void;
   onReversePosition?: (id: string) => void;
   onHoverCandle: (candle: Candle | null, prevCandle: Candle | null) => void;
+  onChartContextMenu?: (info: { x: number; y: number; price: number; time: number }) => void;
 }
 
 const WEEKDAYS = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'];
@@ -182,18 +190,6 @@ function mapLineStyle(style: ChartSettings['crosshairStyle']): LineStyle {
   }
 }
 
-function parseScriptMaCalls(code: string): { kind: 'sma' | 'ema'; period: number }[] {
-  const out: { kind: 'sma' | 'ema'; period: number }[] = [];
-  const regex = /\b(sma|ema)\s*\(\s*close\s*,\s*(\d{1,3})\s*\)/gi;
-  let m: RegExpExecArray | null;
-  while ((m = regex.exec(code)) !== null) {
-    const period = Math.max(2, Math.min(300, Number(m[2]) || 14));
-    out.push({ kind: m[1].toLowerCase() as 'sma' | 'ema', period });
-    if (out.length >= 4) break;
-  }
-  return out;
-}
-
 export const LightweightChartCanvas: React.FC<LightweightChartCanvasProps> = ({
   symbolId,
   timeframe,
@@ -216,8 +212,13 @@ export const LightweightChartCanvas: React.FC<LightweightChartCanvasProps> = ({
   drawings,
   drawingsLocked,
   drawingsHidden,
+  indicatorsHidden = false,
   fitSignal,
   zoomRequest,
+  rangeRequest,
+  replayTrades = [],
+  syncedCrosshairTime = null,
+  onCrosshairTimeChange,
   onAddDrawing,
   onUpdateDrawing,
   onRemoveDrawing,
@@ -226,6 +227,7 @@ export const LightweightChartCanvas: React.FC<LightweightChartCanvasProps> = ({
   onSetDrawingTool,
   onReversePosition,
   onHoverCandle,
+  onChartContextMenu,
 }) => {
   const mainContainerRef = useRef<HTMLDivElement>(null);
   const rsiContainerRef = useRef<HTMLDivElement>(null);
@@ -293,6 +295,9 @@ export const LightweightChartCanvas: React.FC<LightweightChartCanvasProps> = ({
 
   const candlesRef = useRef<Candle[]>(candles);
   candlesRef.current = candles;
+  const onCrosshairTimeChangeRef = useRef(onCrosshairTimeChange);
+  onCrosshairTimeChangeRef.current = onCrosshairTimeChange;
+  const isExternalCrosshairRef = useRef(false);
 
   const transformedCandles = useMemo(
     () => transformCandlesForType(candles, chartType),
@@ -427,9 +432,13 @@ export const LightweightChartCanvas: React.FC<LightweightChartCanvasProps> = ({
       const list = candlesRef.current;
       if (!param || param.time === undefined || list.length === 0) {
         onHoverCandle(null, null);
+        if (!isExternalCrosshairRef.current) onCrosshairTimeChangeRef.current?.(null);
         return;
       }
       const t = Number(param.time);
+      if (!isExternalCrosshairRef.current) {
+        onCrosshairTimeChangeRef.current?.(t);
+      }
       const idx = list.findIndex((c) => c.time === t);
       if (idx >= 0) {
         onHoverCandle(list[idx], idx > 0 ? list[idx - 1] : null);
@@ -740,47 +749,50 @@ export const LightweightChartCanvas: React.FC<LightweightChartCanvasProps> = ({
           : {}),
       });
 
-    if (indicators.sma20) sma20Ref.current = addOverlayLine(indicatorColors.sma20);
-    if (indicators.sma50) sma50Ref.current = addOverlayLine(indicatorColors.sma50);
-    if (indicators.sma200) sma200Ref.current = addOverlayLine(indicatorColors.sma200);
-    if (indicators.ema9) ema9Ref.current = addOverlayLine(indicatorColors.ema9);
-    if (indicators.ema20) ema20Ref.current = addOverlayLine(indicatorColors.ema20);
-    if (indicators.ema50) ema50Ref.current = addOverlayLine(indicatorColors.ema50);
-    if (indicators.wma20) wma20Ref.current = addOverlayLine(indicatorColors.wma20);
-    if (indicators.hma20) hma20Ref.current = addOverlayLine(indicatorColors.hma20);
-    if (indicators.vwap) vwapRef.current = addOverlayLine(indicatorColors.vwap);
-    if (indicators.bollinger) {
-      bbUpperRef.current = addOverlayLine(indicatorColors.bollinger, LineStyle.Dashed);
-      bbLowerRef.current = addOverlayLine(indicatorColors.bollinger, LineStyle.Dashed);
-    }
-    if (indicators.keltner) {
-      kcUpperRef.current = addOverlayLine(indicatorColors.keltner, LineStyle.Dotted);
-      kcLowerRef.current = addOverlayLine(indicatorColors.keltner, LineStyle.Dotted);
-    }
-    if (indicators.donchian) {
-      dcUpperRef.current = addOverlayLine(indicatorColors.donchian, LineStyle.Solid);
-      dcLowerRef.current = addOverlayLine(indicatorColors.donchian, LineStyle.Solid);
-    }
-    if (indicators.psar) {
-      psarRef.current = addOverlayLine(indicatorColors.psar, LineStyle.Dotted, 2);
-    }
-    if (indicators.supertrend) {
-      supertrendRef.current = addOverlayLine(indicatorColors.supertrend, LineStyle.Solid, 2);
-    }
+    if (!indicatorsHidden) {
+      if (indicators.sma20) sma20Ref.current = addOverlayLine(indicatorColors.sma20);
+      if (indicators.sma50) sma50Ref.current = addOverlayLine(indicatorColors.sma50);
+      if (indicators.sma200) sma200Ref.current = addOverlayLine(indicatorColors.sma200);
+      if (indicators.ema9) ema9Ref.current = addOverlayLine(indicatorColors.ema9);
+      if (indicators.ema20) ema20Ref.current = addOverlayLine(indicatorColors.ema20);
+      if (indicators.ema50) ema50Ref.current = addOverlayLine(indicatorColors.ema50);
+      if (indicators.wma20) wma20Ref.current = addOverlayLine(indicatorColors.wma20);
+      if (indicators.hma20) hma20Ref.current = addOverlayLine(indicatorColors.hma20);
+      if (indicators.vwap) vwapRef.current = addOverlayLine(indicatorColors.vwap);
+      if (indicators.bollinger) {
+        bbUpperRef.current = addOverlayLine(indicatorColors.bollinger, LineStyle.Dashed);
+        bbLowerRef.current = addOverlayLine(indicatorColors.bollinger, LineStyle.Dashed);
+      }
+      if (indicators.keltner) {
+        kcUpperRef.current = addOverlayLine(indicatorColors.keltner, LineStyle.Dotted);
+        kcLowerRef.current = addOverlayLine(indicatorColors.keltner, LineStyle.Dotted);
+      }
+      if (indicators.donchian) {
+        dcUpperRef.current = addOverlayLine(indicatorColors.donchian, LineStyle.Solid);
+        dcLowerRef.current = addOverlayLine(indicatorColors.donchian, LineStyle.Solid);
+      }
+      if (indicators.psar) {
+        psarRef.current = addOverlayLine(indicatorColors.psar, LineStyle.Dotted, 2);
+      }
+      if (indicators.supertrend) {
+        supertrendRef.current = addOverlayLine(indicatorColors.supertrend, LineStyle.Solid, 2);
+      }
 
-    // Enabled custom Pine-lite script lines
-    const scriptPalette = ['#f59e0b', '#06b6d4', '#ec4899', '#84cc16'];
-    let colorIdx = 0;
-    for (const sc of enabledScripts) {
-      const calls = parseScriptMaCalls(sc.code);
-      for (let i = 0; i < calls.length; i++) {
-        scriptLinesRef.current.push(
-          addOverlayLine(scriptPalette[colorIdx % scriptPalette.length], LineStyle.Solid, 2)
-        );
-        colorIdx++;
+      // Enabled custom AST formula script lines
+      const scriptPalette = ['#f59e0b', '#06b6d4', '#ec4899', '#84cc16'];
+      let colorIdx = 0;
+      for (const sc of enabledScripts) {
+        const lineCount = Math.max(1, Math.min(4, sc.code.split('\n').length));
+        for (let i = 0; i < lineCount; i++) {
+          scriptLinesRef.current.push(
+            addOverlayLine(scriptPalette[colorIdx % scriptPalette.length], LineStyle.Solid, 2)
+          );
+          colorIdx++;
+        }
       }
     }
   }, [
+    indicatorsHidden,
     chartType,
     showVolume,
     chartSettings.scalePosition,
@@ -998,19 +1010,55 @@ export const LightweightChartCanvas: React.FC<LightweightChartCanvasProps> = ({
       );
     }
 
-    // Script series curves
+    // Script series curves via safe AST evaluator
     let lineCursor = 0;
     for (const sc of enabledScripts) {
-      const calls = parseScriptMaCalls(sc.code);
-      for (const call of calls) {
+      const evaluated = evaluateFormulaPlots(candles, sc.code);
+      const slots = Math.max(1, Math.min(4, sc.code.split('\n').length));
+      for (let sIdx = 0; sIdx < slots; sIdx++) {
         const ser = scriptLinesRef.current[lineCursor++];
         if (!ser) continue;
-        const pts =
-          call.kind === 'ema'
-            ? computeEMA(candles, call.period)
-            : computeSMA(candles, call.period);
-        ser.setData(pts.map((p) => ({ time: p.time as Time, value: p.value })));
+        const plot = evaluated[sIdx];
+        if (plot) {
+          ser.setData(plot.points.map((p) => ({ time: p.time as Time, value: p.value })));
+        } else {
+          ser.setData([]);
+        }
       }
+    }
+
+    // Replay Entry & Exit markers
+    const replayMarkers: {
+      time: Time;
+      position: 'belowBar' | 'aboveBar';
+      color: string;
+      shape: 'arrowUp' | 'arrowDown';
+      text: string;
+    }[] = [];
+    for (const tr of replayTrades) {
+      if (tr.symbolId !== symbolId) continue;
+      replayMarkers.push({
+        time: tr.entryTime as Time,
+        position: tr.side === 'long' ? 'belowBar' : 'aboveBar',
+        color: tr.side === 'long' ? chartSettings.upColor : chartSettings.downColor,
+        shape: tr.side === 'long' ? 'arrowUp' : 'arrowDown',
+        text: tr.side === 'long' ? 'BUY' : 'SELL',
+      });
+      if (tr.exitTime !== undefined) {
+        replayMarkers.push({
+          time: tr.exitTime as Time,
+          position: tr.side === 'long' ? 'aboveBar' : 'belowBar',
+          color: '#f59e0b',
+          shape: tr.side === 'long' ? 'arrowDown' : 'arrowUp',
+          text: 'EXIT',
+        });
+      }
+    }
+    replayMarkers.sort((a, b) => Number(a.time) - Number(b.time));
+    try {
+      mainSeries.setMarkers(replayMarkers);
+    } catch {
+      // ignore if series doesn't support markers in current mode
     }
 
     // Clear & re-apply High/Low, Prev Close, Bid/Ask, and Pivot price lines
@@ -1125,7 +1173,35 @@ export const LightweightChartCanvas: React.FC<LightweightChartCanvasProps> = ({
         );
       }
     }
-  }, [candles, transformedCandles, chartType, chartSettings, indicators, indicatorColors, enabledScripts]);
+  }, [candles, transformedCandles, chartType, chartSettings, indicators, indicatorColors, enabledScripts, replayTrades, symbolId]);
+
+  // Synchronize crosshair position from sibling panes
+  useEffect(() => {
+    const chart = mainChartRef.current;
+    const ser = mainSeriesRef.current;
+    if (!chart || !ser) return;
+    isExternalCrosshairRef.current = true;
+    try {
+      if (syncedCrosshairTime === null) {
+        chart.clearCrosshairPosition();
+      } else if (candles.length > 0) {
+        let best = candles[0];
+        let minDiff = Math.abs(candles[0].time - syncedCrosshairTime);
+        for (let i = 1; i < candles.length; i++) {
+          const d = Math.abs(candles[i].time - syncedCrosshairTime);
+          if (d < minDiff) {
+            minDiff = d;
+            best = candles[i];
+          }
+        }
+        chart.setCrosshairPosition(best.close, best.time as Time, ser);
+      }
+    } catch {
+      // ignore chart crosshair bounds
+    } finally {
+      isExternalCrosshairRef.current = false;
+    }
+  }, [syncedCrosshairTime, candles]);
 
   // Fit content on symbol change or Fit click (or pin to left on interval change)
   useEffect(() => {
@@ -1166,6 +1242,41 @@ export const LightweightChartCanvas: React.FC<LightweightChartCanvasProps> = ({
       to: rightAnchor,
     });
   }, [zoomRequest, candles.length]);
+
+  // Quick Time-Range zoom presets (1D, 5D, 1M, 3M, 6M, YTD, 1Y, 5Y, ALL)
+  useEffect(() => {
+    if (!rangeRequest || !mainChartRef.current || candles.length === 0) return;
+    const chart = mainChartRef.current;
+    const lastSec = candles[candles.length - 1].time;
+    const id = rangeRequest.rangeId;
+    if (id === 'ALL') {
+      chart.timeScale().fitContent();
+      return;
+    }
+    const nowD = new Date(lastSec * 1000);
+    const ytdStart = Math.floor(Date.UTC(nowD.getUTCFullYear(), 0, 1) / 1000);
+    const secMap: Record<Exclude<typeof id, 'ALL'>, number> = {
+      '1D': 86400,
+      '5D': 86400 * 5,
+      '1M': 86400 * 30,
+      '3M': 86400 * 90,
+      '6M': 86400 * 180,
+      'YTD': Math.max(86400, lastSec - ytdStart),
+      '1Y': 86400 * 365,
+      '5Y': 86400 * 365 * 5,
+    };
+    const lookbackSec = secMap[id];
+    const targetFromTime = lastSec - lookbackSec;
+    let fromIdx = candles.findIndex((c) => c.time >= targetFromTime);
+    if (fromIdx < 0) fromIdx = 0;
+    // Ensure at least 12 bars visible so chart doesn't over-zoom into a single candle
+    const maxFrom = Math.max(0, candles.length - 12);
+    fromIdx = Math.min(fromIdx, maxFrom);
+    chart.timeScale().setVisibleLogicalRange({
+      from: fromIdx,
+      to: candles.length - 1 + (chartSettings.rightOffsetBars ?? 6),
+    });
+  }, [rangeRequest, candles, chartSettings.rightOffsetBars]);
 
   const visibleSubpanes = [
     indicators.rsi14 && 'rsi14',
@@ -1678,7 +1789,28 @@ export const LightweightChartCanvas: React.FC<LightweightChartCanvasProps> = ({
 
   return (
     <div className="flex-1 min-h-0 flex flex-col relative">
-      <div className="flex-1 min-h-[160px] relative">
+      <div
+        className="flex-1 min-h-[160px] relative"
+        onContextMenu={(e) => {
+          if (!onChartContextMenu || !mainContainerRef.current || !mainSeriesRef.current) return;
+          e.preventDefault();
+          const rect = mainContainerRef.current.getBoundingClientRect();
+          const x = e.clientX - rect.left;
+          const y = e.clientY - rect.top;
+          const rawPrice = mainSeriesRef.current.coordinateToPrice(y);
+          const price =
+            rawPrice !== null && Number.isFinite(Number(rawPrice))
+              ? Number(rawPrice)
+              : candles[candles.length - 1]?.close ?? 0;
+          const logical = mainChartRef.current?.timeScale().coordinateToLogical(x);
+          const idx = logical !== null && logical !== undefined ? Math.round(Number(logical)) : candles.length - 1;
+          const time =
+            idx >= 0 && idx < candles.length
+              ? candles[idx].time
+              : candles[candles.length - 1]?.time ?? Math.floor(Date.now() / 1000);
+          onChartContextMenu({ x: e.clientX, y: e.clientY, price, time });
+        }}
+      >
         <div ref={mainContainerRef} className="w-full h-full" />
         <DrawingOverlayCanvas
           symbolId={symbolId}
@@ -1696,8 +1828,10 @@ export const LightweightChartCanvas: React.FC<LightweightChartCanvasProps> = ({
           alerts={alerts}
           positions={positions}
           customEvents={customEvents}
-          asianSessionEnabled={indicators.asianSession}
+          asianSessionEnabled={!indicatorsHidden && indicators.asianSession}
           asianSessionSettings={asianSessionSettings}
+          volumeProfileEnabled={!indicatorsHidden && indicators.volumeProfile}
+          sessionVolumeProfileEnabled={!indicatorsHidden && indicators.sessionVolumeProfile}
           onAddDrawing={onAddDrawing}
           onUpdateDrawing={onUpdateDrawing}
           onRemoveDrawing={onRemoveDrawing}
@@ -1708,7 +1842,7 @@ export const LightweightChartCanvas: React.FC<LightweightChartCanvasProps> = ({
         />
       </div>
 
-      {indicators.rsi14 && (
+      {!indicatorsHidden && indicators.rsi14 && (
         <div className="h-[92px] border-t border-[var(--border-subtle)] relative shrink-0">
           <div className="absolute top-1 left-2.5 z-10 text-[10px] font-medium text-[var(--text-muted)] pointer-events-none">
             RSI (14)
@@ -1717,7 +1851,7 @@ export const LightweightChartCanvas: React.FC<LightweightChartCanvasProps> = ({
         </div>
       )}
 
-      {indicators.macd && (
+      {!indicatorsHidden && indicators.macd && (
         <div className="h-[96px] border-t border-[var(--border-subtle)] relative shrink-0">
           <div className="absolute top-1 left-2.5 z-10 text-[10px] font-medium text-[var(--text-muted)] pointer-events-none">
             MACD (12, 26, 9)
@@ -1726,7 +1860,7 @@ export const LightweightChartCanvas: React.FC<LightweightChartCanvasProps> = ({
         </div>
       )}
 
-      {indicators.stochastic && (
+      {!indicatorsHidden && indicators.stochastic && (
         <div className="h-[92px] border-t border-[var(--border-subtle)] relative shrink-0">
           <div className="absolute top-1 left-2.5 z-10 text-[10px] font-medium text-[var(--text-muted)] pointer-events-none">
             Stoch (14, 3)
@@ -1735,7 +1869,7 @@ export const LightweightChartCanvas: React.FC<LightweightChartCanvasProps> = ({
         </div>
       )}
 
-      {indicators.cci20 && (
+      {!indicatorsHidden && indicators.cci20 && (
         <div className="h-[88px] border-t border-[var(--border-subtle)] relative shrink-0">
           <div className="absolute top-1 left-2.5 z-10 text-[10px] font-medium text-[var(--text-muted)] pointer-events-none">
             CCI (20)
@@ -1744,7 +1878,7 @@ export const LightweightChartCanvas: React.FC<LightweightChartCanvasProps> = ({
         </div>
       )}
 
-      {indicators.williamsR && (
+      {!indicatorsHidden && indicators.williamsR && (
         <div className="h-[88px] border-t border-[var(--border-subtle)] relative shrink-0">
           <div className="absolute top-1 left-2.5 z-10 text-[10px] font-medium text-[var(--text-muted)] pointer-events-none">
             Williams %R (14)
@@ -1753,7 +1887,7 @@ export const LightweightChartCanvas: React.FC<LightweightChartCanvasProps> = ({
         </div>
       )}
 
-      {indicators.atr14 && (
+      {!indicatorsHidden && indicators.atr14 && (
         <div className="h-[88px] border-t border-[var(--border-subtle)] relative shrink-0">
           <div className="absolute top-1 left-2.5 z-10 text-[10px] font-medium text-[var(--text-muted)] pointer-events-none">
             ATR (14)
@@ -1762,7 +1896,7 @@ export const LightweightChartCanvas: React.FC<LightweightChartCanvasProps> = ({
         </div>
       )}
 
-      {indicators.obv && (
+      {!indicatorsHidden && indicators.obv && (
         <div className="h-[88px] border-t border-[var(--border-subtle)] relative shrink-0">
           <div className="absolute top-1 left-2.5 z-10 text-[10px] font-medium text-[var(--text-muted)] pointer-events-none">
             OBV
@@ -1771,7 +1905,7 @@ export const LightweightChartCanvas: React.FC<LightweightChartCanvasProps> = ({
         </div>
       )}
 
-      {indicators.ao && (
+      {!indicatorsHidden && indicators.ao && (
         <div className="h-[88px] border-t border-[var(--border-subtle)] relative shrink-0">
           <div className="absolute top-1 left-2.5 z-10 text-[10px] font-medium text-[var(--text-muted)] pointer-events-none">
             Awesome Oscillator

@@ -4,9 +4,15 @@ export interface TooltipProps {
   label: string;
   children: React.ReactNode;
   side?: 'top' | 'bottom' | 'left' | 'right';
+  wrapperClassName?: string;
 }
 
-export const Tooltip: React.FC<TooltipProps> = ({ label, children, side = 'bottom' }) => {
+export const Tooltip: React.FC<TooltipProps> = ({
+  label,
+  children,
+  side = 'bottom',
+  wrapperClassName = 'relative inline-flex',
+}) => {
   const [open, setOpen] = useState(false);
 
   const posClass =
@@ -20,9 +26,10 @@ export const Tooltip: React.FC<TooltipProps> = ({ label, children, side = 'botto
 
   return (
     <div
-      className="relative inline-flex"
+      className={wrapperClassName}
       onMouseEnter={() => setOpen(true)}
       onMouseLeave={() => setOpen(false)}
+      onPointerDown={() => setOpen(false)}
       onFocus={() => setOpen(true)}
       onBlur={() => setOpen(false)}
     >
@@ -30,7 +37,7 @@ export const Tooltip: React.FC<TooltipProps> = ({ label, children, side = 'botto
       {open && (
         <div
           role="tooltip"
-          className={`pointer-events-none absolute z-50 px-2 py-1 rounded-[var(--radius-sm)] bg-[var(--bg-popover)] text-[var(--text-primary)] text-[11px] font-medium whitespace-nowrap shadow-[var(--shadow-popover)] ${posClass}`}
+          className={`hidden md:block pointer-events-none absolute z-50 px-2 py-1 rounded-[var(--radius-sm)] bg-[var(--bg-popover)] text-[var(--text-primary)] text-[11px] font-medium whitespace-nowrap shadow-[var(--shadow-popover)] ${posClass}`}
         >
           {label}
         </div>

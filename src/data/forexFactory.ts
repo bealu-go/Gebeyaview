@@ -116,27 +116,16 @@ export async function fetchForexFactoryEvents(): Promise<{
   events: ForexFactoryEvent[];
   sourceLabel: 'Live Calendar' | 'Built-in Calendar';
 }> {
-  try {
-    const controller = new AbortController();
-    const timer = window.setTimeout(() => controller.abort(), 3500);
-    const res = await fetch(FF_FEED_URL, { signal: controller.signal });
-    window.clearTimeout(timer);
-    if (!res.ok) throw new Error('Feed error');
-    const data = (await res.json()) as Array<{
-      title: string;
-      country: string;
-      date: string;
-      impact: string;
-      forecast?: string;
-      previous?: string;
-      actual?: string;
-    }>;
-
-    if (!Array.isArray(data) || data.length === 0) {
-      throw new Error('Empty feed');
-    }
-
-    const mapped: ForexFactoryEvent[] = data
+  const parseEvents = (data: Array<{
+    title: string;
+    country: string;
+    date: string;
+    impact: string;
+    forecast?: string;
+    previous?: string;
+    actual?: string;
+  }>): ForexFactoryEvent[] =>
+    data
       .filter((item) => item.impact === 'High' || item.impact === 'Medium' || item.impact === 'Low')
       .slice(0, 40)
       .map((item, idx) => ({
@@ -150,6 +139,30 @@ export async function fetchForexFactoryEvents(): Promise<{
         actual: item.actual || undefined,
       }));
 
+  try {
+    const proxyRes = await fetch('/api/news');
+    if (proxyRes.ok) {
+      const json = (await proxyRes.json()) as { events?: any[] };
+      if (Array.isArray(json.events) && json.events.length > 0) {
+        const mapped = parseEvents(json.events);
+        if (mapped.length > 0) {
+          return { events: mapped, sourceLabel: 'Live Calendar' };
+        }
+      }
+    }
+  } catch {
+    // Fall through to direct fetch
+  }
+
+  try {
+    const controller = new AbortController();
+    const timer = window.setTimeout(() => controller.abort(), 3500);
+    const res = await fetch(FF_FEED_URL, { signal: controller.signal });
+    window.clearTimeout(timer);
+    if (!res.ok) throw new Error('Feed error');
+    const data = await res.json();
+    if (!Array.isArray(data) || data.length === 0) throw new Error('Empty feed');
+    const mapped = parseEvents(data);
     if (mapped.length === 0) throw new Error('No events');
     return { events: mapped, sourceLabel: 'Live Calendar' };
   } catch {
