@@ -6,14 +6,18 @@ import {
   ChartDrawing,
   ChartSettings,
   ChartType,
+  ClosedPaperTrade,
+  CompareOverlayItem,
   CustomChartEvent,
   DataSourceMode,
+  DrawingFolder,
   DrawingToolMode,
   DrawingTemplate,
   IndicatorColorSettings,
   IndicatorSettings,
   IndicatorTemplate,
   LanguageCode,
+  PendingOrder,
   PineScriptItem,
   PriceAlert,
   SavedLayout,
@@ -23,6 +27,7 @@ import {
   ThemeMode,
   Timeframe,
   UserAccount,
+  WatchlistFlagColor,
 } from '../types/market';
 import { TimezoneId } from '../utils/timezone';
 
@@ -111,7 +116,7 @@ export const DEFAULT_CHART_SETTINGS: ChartSettings = {
   statusShowIndicatorInputs: true,
   statusShowIndicatorValues: true,
   statusBgEnabled: false,
-  statusBgColor: '#0b0e14',
+  statusBgColor: '',
   statusBgOpacity: 65,
 
   scaleMode: 'normal',
@@ -183,6 +188,8 @@ export const DEFAULT_CHART_SETTINGS: ChartSettings = {
   showEconomicMarkers: true,
   economicColor: '#f59e0b',
 
+  paperStartingBalance: 10000,
+  defaultRiskPct: 1,
   confirmClearDrawings: false,
 };
 
@@ -244,19 +251,27 @@ export interface TerminalState {
   // Alerts, Trading, Events, Screener, Scripts
   alerts: PriceAlert[];
   alertHistory: AlertHistoryEntry[];
+  unreadAlertsCount: number;
   positions: SimulatedPosition[];
+  pendingOrders: PendingOrder[];
+  closedTrades: ClosedPaperTrade[];
+  paperBalance: number;
+  tradingDrawerOpen: boolean;
+  compareSymbols: CompareOverlayItem[];
+  drawingFoldersBySymbol: Record<string, DrawingFolder[]>;
   customEvents: CustomChartEvent[];
   screenerPresets: ScreenerPreset[];
   scripts: PineScriptItem[];
 
-  // Right-side Watchlist & Order Flow (multi-watchlist support)
+  // Right-side Watchlist, Order Flow & Data Window
   watchlistOpen: boolean;
   watchlistWidth: number;
-  rightPanelTab: 'watchlist' | 'orderflow';
+  rightPanelTab: 'watchlist' | 'orderflow' | 'data';
   watchlist: string[];
   watchlistsByName: Record<string, string[]>;
   activeWatchlistName: string;
   pinnedSymbols: string[];
+  watchlistFlags: Record<string, WatchlistFlagColor | undefined>;
 
   // Built-in Forex Factory News panel
   newsOpen: boolean;
@@ -338,9 +353,40 @@ export interface TerminalState {
   removeAlert: (id: string) => void;
   addAlertHistory: (entry: AlertHistoryEntry) => void;
   clearAlertHistory: () => void;
+  markAlertsRead: () => void;
   addPosition: (pos: SimulatedPosition) => void;
+  updatePosition: (
+    id: string,
+    patch: Partial<Pick<SimulatedPosition, 'tpPrice' | 'slPrice' | 'entryPrice' | 'size'>>
+  ) => void;
   reversePosition: (id: string, currentPrice: number) => void;
-  closePosition: (id: string) => void;
+  closePosition: (id: string, exitPrice?: number) => void;
+  placePendingOrder: (order: PendingOrder) => void;
+  updatePendingOrder: (
+    id: string,
+    patch: Partial<Pick<PendingOrder, 'limitPrice' | 'stopPrice' | 'tpPrice' | 'slPrice' | 'size' | 'status'>>
+  ) => void;
+  cancelPendingOrder: (id: string) => void;
+  fillPendingOrder: (id: string, fillPrice: number) => void;
+  updateTradeJournal: (id: string, setupTag: string, notes: string) => void;
+  clearClosedTrades: () => void;
+  resetPaperAccount: (startingBalance?: number) => void;
+  setTradingDrawerOpen: (open: boolean) => void;
+  toggleTradingDrawer: () => void;
+
+  // Compare overlays
+  addCompareSymbol: (symbolId: string) => void;
+  removeCompareSymbol: (symbolId: string) => void;
+  toggleCompareSymbol: (symbolId: string) => void;
+
+  // Drawing folders
+  createDrawingFolder: (symbolId: string, name: string) => string;
+  renameDrawingFolder: (symbolId: string, folderId: string, name: string) => void;
+  toggleDrawingFolderHidden: (symbolId: string, folderId: string) => void;
+  toggleDrawingFolderLocked: (symbolId: string, folderId: string) => void;
+  deleteDrawingFolder: (symbolId: string, folderId: string) => void;
+  assignDrawingFolder: (symbolId: string, drawingId: string, folderId?: string) => void;
+
   addCustomEvent: (ev: CustomChartEvent) => void;
   removeCustomEvent: (id: string) => void;
   saveScreenerPreset: (preset: ScreenerPreset) => void;
@@ -351,11 +397,12 @@ export interface TerminalState {
   setWatchlistOpen: (open: boolean) => void;
   toggleWatchlist: () => void;
   setWatchlistWidth: (width: number) => void;
-  setRightPanelTab: (tab: 'watchlist' | 'orderflow') => void;
+  setRightPanelTab: (tab: 'watchlist' | 'orderflow' | 'data') => void;
   addSymbolToWatchlist: (symbolId: string) => void;
   toggleWatchlistSymbol: (symbolId: string) => void;
   removeSymbolFromWatchlist: (symbolId: string) => void;
   togglePinSymbol: (symbolId: string) => void;
+  setWatchlistFlag: (symbolId: string, flag?: WatchlistFlagColor) => void;
   reorderWatchlist: (fromIndex: number, toIndex: number) => void;
   switchWatchlist: (name: string) => void;
   createWatchlist: (name: string) => void;
@@ -364,6 +411,8 @@ export interface TerminalState {
   toggleNews: () => void;
   setNewsHeight: (height: number) => void;
 
+  exportWorkspaceBackup: () => string;
+  importWorkspaceBackup: (json: string) => { ok: boolean; error?: string };
   resetPreferences: () => void;
 }
 
@@ -440,6 +489,8 @@ const INITIAL_SETTINGS = {
     asianSession: false,
     volumeProfile: false,
     sessionVolumeProfile: false,
+    keyLevels: false,
+    marketStructure: false,
   },
   indicatorColors: DEFAULT_INDICATOR_COLORS,
   indicatorTemplates: [] as IndicatorTemplate[],
@@ -463,17 +514,25 @@ const INITIAL_SETTINGS = {
   favoritesBarPos: { x: 64, y: 66 },
   alerts: [] as PriceAlert[],
   alertHistory: [] as AlertHistoryEntry[],
+  unreadAlertsCount: 0,
   positions: [] as SimulatedPosition[],
+  pendingOrders: [] as PendingOrder[],
+  closedTrades: [] as ClosedPaperTrade[],
+  paperBalance: 10000,
+  tradingDrawerOpen: false,
+  compareSymbols: [] as CompareOverlayItem[],
+  drawingFoldersBySymbol: {} as Record<string, DrawingFolder[]>,
   customEvents: [] as CustomChartEvent[],
   screenerPresets: [] as ScreenerPreset[],
   scripts: DEFAULT_SCRIPTS,
   watchlistOpen: typeof window !== 'undefined' ? window.innerWidth >= 768 : true,
   watchlistWidth: 310,
-  rightPanelTab: 'watchlist' as 'watchlist' | 'orderflow',
+  rightPanelTab: 'watchlist' as 'watchlist' | 'orderflow' | 'data',
   watchlist: DEFAULT_WATCHLIST,
   watchlistsByName: { Main: DEFAULT_WATCHLIST } as Record<string, string[]>,
   activeWatchlistName: 'Main',
   pinnedSymbols: DEFAULT_PINNED,
+  watchlistFlags: {} as Record<string, WatchlistFlagColor | undefined>,
   newsOpen: false,
   newsHeight: 200,
 };
@@ -866,9 +925,15 @@ export const useTerminalStore = create<TerminalState>()(
       addAlertHistory: (entry) =>
         set((s) => ({
           alertHistory: [entry, ...s.alertHistory].slice(0, 100),
+          unreadAlertsCount: s.unreadAlertsCount + 1,
         })),
-      clearAlertHistory: () => set({ alertHistory: [] }),
+      clearAlertHistory: () => set({ alertHistory: [], unreadAlertsCount: 0 }),
+      markAlertsRead: () => set({ unreadAlertsCount: 0 }),
       addPosition: (pos) => set((s) => ({ positions: [pos, ...s.positions] })),
+      updatePosition: (id, patch) =>
+        set((s) => ({
+          positions: s.positions.map((p) => (p.id === id ? { ...p, ...patch } : p)),
+        })),
       reversePosition: (id, currentPrice) =>
         set((s) => ({
           positions: s.positions.map((p) => {
@@ -884,8 +949,175 @@ export const useTerminalStore = create<TerminalState>()(
             };
           }),
         })),
-      closePosition: (id) =>
-        set((s) => ({ positions: s.positions.filter((p) => p.id !== id) })),
+      closePosition: (id, exitPrice) =>
+        set((s) => {
+          const pos = s.positions.find((p) => p.id === id);
+          if (!pos) return s;
+          const finalExit = exitPrice !== undefined && Number.isFinite(exitPrice) ? exitPrice : pos.entryPrice;
+          const diff =
+            pos.side === 'long'
+              ? finalExit - pos.entryPrice
+              : pos.entryPrice - finalExit;
+          const realizedPnl = diff * pos.size;
+          const riskPerUnit = pos.slPrice !== undefined ? Math.abs(pos.entryPrice - pos.slPrice) : 0;
+          const rMultiple = riskPerUnit > 0 ? diff / riskPerUnit : undefined;
+          const trade: ClosedPaperTrade = {
+            id: `tr-${Date.now()}-${Math.random().toString(36).slice(2, 5)}`,
+            symbolId: pos.symbolId,
+            side: pos.side,
+            size: pos.size,
+            entryPrice: pos.entryPrice,
+            exitPrice: finalExit,
+            openedAt: pos.openedAt,
+            closedAt: Date.now(),
+            realizedPnl,
+            rMultiple,
+          };
+          return {
+            positions: s.positions.filter((p) => p.id !== id),
+            closedTrades: [trade, ...s.closedTrades].slice(0, 250),
+            paperBalance: s.paperBalance + realizedPnl,
+          };
+        }),
+      placePendingOrder: (order) =>
+        set((s) => ({ pendingOrders: [order, ...s.pendingOrders] })),
+      updatePendingOrder: (id, patch) =>
+        set((s) => ({
+          pendingOrders: s.pendingOrders.map((o) => (o.id === id ? { ...o, ...patch } : o)),
+        })),
+      cancelPendingOrder: (id) =>
+        set((s) => ({
+          pendingOrders: s.pendingOrders.filter((o) => o.id !== id),
+        })),
+      fillPendingOrder: (id, fillPrice) =>
+        set((s) => {
+          const ord = s.pendingOrders.find((o) => o.id === id && o.status === 'working');
+          if (!ord) return s;
+          const pos: SimulatedPosition = {
+            id: `pos-${Date.now()}-${Math.random().toString(36).slice(2, 5)}`,
+            symbolId: ord.symbolId,
+            side: ord.side,
+            size: ord.size,
+            entryPrice: fillPrice,
+            tpPrice: ord.tpPrice,
+            slPrice: ord.slPrice,
+            openedAt: Date.now(),
+          };
+          return {
+            pendingOrders: s.pendingOrders.filter((o) => o.id !== id),
+            positions: [pos, ...s.positions],
+          };
+        }),
+      updateTradeJournal: (id, setupTag, notes) =>
+        set((s) => ({
+          closedTrades: s.closedTrades.map((t) =>
+            t.id === id ? { ...t, setupTag, notes } : t
+          ),
+        })),
+      clearClosedTrades: () => set({ closedTrades: [] }),
+      resetPaperAccount: (startingBalance) =>
+        set((s) => {
+          const bal = startingBalance ?? s.chartSettings.paperStartingBalance ?? 10000;
+          return {
+            paperBalance: bal,
+            positions: [],
+            pendingOrders: [],
+            closedTrades: [],
+            chartSettings: { ...s.chartSettings, paperStartingBalance: bal },
+          };
+        }),
+      setTradingDrawerOpen: (tradingDrawerOpen) => set({ tradingDrawerOpen }),
+      toggleTradingDrawer: () =>
+        set((s) => ({ tradingDrawerOpen: !s.tradingDrawerOpen })),
+
+      addCompareSymbol: (symbolId) =>
+        set((s) => {
+          if (s.compareSymbols.some((c) => c.symbolId === symbolId)) return s;
+          const palette = ['#f59e0b', '#06b6d4', '#ec4899', '#a855f7'];
+          const color = palette[s.compareSymbols.length % palette.length];
+          return {
+            compareSymbols: [
+              ...s.compareSymbols.slice(0, 3),
+              { symbolId, color, visible: true },
+            ],
+          };
+        }),
+      removeCompareSymbol: (symbolId) =>
+        set((s) => ({
+          compareSymbols: s.compareSymbols.filter((c) => c.symbolId !== symbolId),
+        })),
+      toggleCompareSymbol: (symbolId) =>
+        set((s) => ({
+          compareSymbols: s.compareSymbols.map((c) =>
+            c.symbolId === symbolId ? { ...c, visible: !c.visible } : c
+          ),
+        })),
+
+      createDrawingFolder: (symbolId, name) => {
+        const id = `fld-${Date.now()}-${Math.random().toString(36).slice(2, 5)}`;
+        const clean = name.trim() || 'Analysis Group';
+        set((s) => ({
+          drawingFoldersBySymbol: {
+            ...s.drawingFoldersBySymbol,
+            [symbolId]: [
+              ...(s.drawingFoldersBySymbol[symbolId] ?? []),
+              { id, name: clean },
+            ],
+          },
+        }));
+        return id;
+      },
+      renameDrawingFolder: (symbolId, folderId, name) =>
+        set((s) => ({
+          drawingFoldersBySymbol: {
+            ...s.drawingFoldersBySymbol,
+            [symbolId]: (s.drawingFoldersBySymbol[symbolId] ?? []).map((f) =>
+              f.id === folderId ? { ...f, name: name.trim() || f.name } : f
+            ),
+          },
+        })),
+      toggleDrawingFolderHidden: (symbolId, folderId) =>
+        set((s) => ({
+          drawingFoldersBySymbol: {
+            ...s.drawingFoldersBySymbol,
+            [symbolId]: (s.drawingFoldersBySymbol[symbolId] ?? []).map((f) =>
+              f.id === folderId ? { ...f, hidden: !f.hidden } : f
+            ),
+          },
+        })),
+      toggleDrawingFolderLocked: (symbolId, folderId) =>
+        set((s) => ({
+          drawingFoldersBySymbol: {
+            ...s.drawingFoldersBySymbol,
+            [symbolId]: (s.drawingFoldersBySymbol[symbolId] ?? []).map((f) =>
+              f.id === folderId ? { ...f, locked: !f.locked } : f
+            ),
+          },
+        })),
+      deleteDrawingFolder: (symbolId, folderId) =>
+        set((s) => ({
+          drawingFoldersBySymbol: {
+            ...s.drawingFoldersBySymbol,
+            [symbolId]: (s.drawingFoldersBySymbol[symbolId] ?? []).filter(
+              (f) => f.id !== folderId
+            ),
+          },
+          drawingsBySymbol: {
+            ...s.drawingsBySymbol,
+            [symbolId]: (s.drawingsBySymbol[symbolId] ?? []).map((d) =>
+              d.folderId === folderId ? { ...d, folderId: undefined } : d
+            ),
+          },
+        })),
+      assignDrawingFolder: (symbolId, drawingId, folderId) =>
+        set((s) => ({
+          drawingsBySymbol: {
+            ...s.drawingsBySymbol,
+            [symbolId]: (s.drawingsBySymbol[symbolId] ?? []).map((d) =>
+              d.id === drawingId ? { ...d, folderId } : d
+            ),
+          },
+        })),
       addCustomEvent: (ev) =>
         set((s) => ({ customEvents: [ev, ...s.customEvents] })),
       removeCustomEvent: (id) =>
@@ -970,6 +1202,14 @@ export const useTerminalStore = create<TerminalState>()(
           };
         }),
 
+      setWatchlistFlag: (symbolId, flag) =>
+        set((s) => {
+          const next = { ...s.watchlistFlags };
+          if (!flag) delete next[symbolId];
+          else next[symbolId] = flag;
+          return { watchlistFlags: next };
+        }),
+
       togglePinSymbol: (symbolId) =>
         set((s) => ({
           pinnedSymbols: s.pinnedSymbols.includes(symbolId)
@@ -1030,6 +1270,85 @@ export const useTerminalStore = create<TerminalState>()(
       setNewsHeight: (height) =>
         set({ newsHeight: Math.min(380, Math.max(130, height)) }),
 
+      exportWorkspaceBackup: () => {
+        const s = get();
+        const payload = {
+          version: 4,
+          exportedAt: Date.now(),
+          theme: s.theme,
+          language: s.language,
+          timezoneId: s.timezoneId,
+          upColor: s.upColor,
+          downColor: s.downColor,
+          chartSettings: s.chartSettings,
+          indicators: s.indicators,
+          indicatorColors: s.indicatorColors,
+          indicatorTemplates: s.indicatorTemplates,
+          asianSessionSettings: s.asianSessionSettings,
+          drawingsBySymbol: s.drawingsBySymbol,
+          drawingFoldersBySymbol: s.drawingFoldersBySymbol,
+          drawingTemplates: s.drawingTemplates,
+          favoriteTools: s.favoriteTools,
+          favoriteTimeframes: s.favoriteTimeframes,
+          watchlist: s.watchlist,
+          watchlistsByName: s.watchlistsByName,
+          activeWatchlistName: s.activeWatchlistName,
+          pinnedSymbols: s.pinnedSymbols,
+          watchlistFlags: s.watchlistFlags,
+          alerts: s.alerts,
+          scripts: s.scripts,
+          savedLayouts: s.savedLayouts,
+        };
+        return JSON.stringify(payload, null, 2);
+      },
+
+      importWorkspaceBackup: (jsonStr) => {
+        try {
+          const parsed = JSON.parse(jsonStr) as Partial<TerminalState>;
+          if (!parsed || typeof parsed !== 'object') {
+            return { ok: false, error: 'Invalid backup file format.' };
+          }
+          set((s) => ({
+            ...s,
+            theme: parsed.theme ?? s.theme,
+            language: parsed.language ?? s.language,
+            timezoneId: parsed.timezoneId ?? s.timezoneId,
+            upColor: parsed.upColor ?? s.upColor,
+            downColor: parsed.downColor ?? s.downColor,
+            chartSettings: parsed.chartSettings
+              ? { ...s.chartSettings, ...parsed.chartSettings }
+              : s.chartSettings,
+            indicators: parsed.indicators
+              ? { ...s.indicators, ...parsed.indicators }
+              : s.indicators,
+            indicatorColors: parsed.indicatorColors
+              ? { ...s.indicatorColors, ...parsed.indicatorColors }
+              : s.indicatorColors,
+            indicatorTemplates: parsed.indicatorTemplates ?? s.indicatorTemplates,
+            asianSessionSettings: parsed.asianSessionSettings
+              ? { ...s.asianSessionSettings, ...parsed.asianSessionSettings }
+              : s.asianSessionSettings,
+            drawingsBySymbol: parsed.drawingsBySymbol ?? s.drawingsBySymbol,
+            drawingFoldersBySymbol:
+              parsed.drawingFoldersBySymbol ?? s.drawingFoldersBySymbol,
+            drawingTemplates: parsed.drawingTemplates ?? s.drawingTemplates,
+            favoriteTools: parsed.favoriteTools ?? s.favoriteTools,
+            favoriteTimeframes: parsed.favoriteTimeframes ?? s.favoriteTimeframes,
+            watchlist: parsed.watchlist ?? s.watchlist,
+            watchlistsByName: parsed.watchlistsByName ?? s.watchlistsByName,
+            activeWatchlistName: parsed.activeWatchlistName ?? s.activeWatchlistName,
+            pinnedSymbols: parsed.pinnedSymbols ?? s.pinnedSymbols,
+            watchlistFlags: parsed.watchlistFlags ?? s.watchlistFlags,
+            alerts: parsed.alerts ?? s.alerts,
+            scripts: parsed.scripts ?? s.scripts,
+            savedLayouts: parsed.savedLayouts ?? s.savedLayouts,
+          }));
+          return { ok: true };
+        } catch {
+          return { ok: false, error: 'Could not parse JSON backup file.' };
+        }
+      },
+
       resetPreferences: () =>
         set((s) => ({
           ...INITIAL_SETTINGS,
@@ -1039,6 +1358,7 @@ export const useTerminalStore = create<TerminalState>()(
           watchlist: [...DEFAULT_WATCHLIST],
           pinnedSymbols: [...DEFAULT_PINNED],
           drawingsBySymbol: s.drawingsBySymbol,
+          drawingFoldersBySymbol: s.drawingFoldersBySymbol,
           alerts: s.alerts,
           drawingTemplates: s.drawingTemplates,
           indicatorTemplates: s.indicatorTemplates,
@@ -1069,6 +1389,11 @@ export const useTerminalStore = create<TerminalState>()(
             ...(persisted.asianSessionSettings ?? {}),
           },
           drawingsBySymbol: persisted.drawingsBySymbol ?? currentState.drawingsBySymbol,
+          drawingFoldersBySymbol:
+            persisted.drawingFoldersBySymbol ?? currentState.drawingFoldersBySymbol,
+          watchlistFlags: persisted.watchlistFlags ?? currentState.watchlistFlags,
+          pendingOrders: persisted.pendingOrders ?? currentState.pendingOrders,
+          closedTrades: persisted.closedTrades ?? currentState.closedTrades,
           splitSymbols:
             Array.isArray(persisted.splitSymbols) && persisted.splitSymbols.length >= 6
               ? persisted.splitSymbols

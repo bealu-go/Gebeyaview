@@ -9,6 +9,7 @@ import { Input } from '../ui/Input';
 
 interface SymbolSearchModalProps {
   open: boolean;
+  initialQuery?: string;
   onClose: () => void;
 }
 
@@ -23,6 +24,7 @@ const CATEGORIES: { id: 'All' | AssetClass; label: string }[] = [
 
 export const SymbolSearchModal: React.FC<SymbolSearchModalProps> = ({
   open,
+  initialQuery = '',
   onClose,
 }) => {
   const { language, watchlist, setActiveSymbol, addSymbolToWatchlist } =
@@ -38,8 +40,15 @@ export const SymbolSearchModal: React.FC<SymbolSearchModalProps> = ({
 
   useEffect(() => {
     if (!open) return;
-    setTimeout(() => inputRef.current?.focus(), 20);
-  }, [open]);
+    setQuery(initialQuery);
+    setTimeout(() => {
+      const el = inputRef.current;
+      if (!el) return;
+      el.focus();
+      const len = el.value.length;
+      el.setSelectionRange(len, len);
+    }, 20);
+  }, [open, initialQuery]);
 
   useEffect(() => {
     if (!open) return;
@@ -55,19 +64,25 @@ export const SymbolSearchModal: React.FC<SymbolSearchModalProps> = ({
     };
   }, [query, open]);
 
-  useEffect(() => {
-    if (!open) return;
-    const onKey = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') onClose();
-    };
-    window.addEventListener('keydown', onKey);
-    return () => window.removeEventListener('keydown', onKey);
-  }, [open, onClose]);
-
   const filteredResults = useMemo(() => {
     if (category === 'All') return results;
     return results.filter((r) => r.assetClass === category);
   }, [results, category]);
+
+  useEffect(() => {
+    if (!open) return;
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') {
+        onClose();
+      } else if (e.key === 'Enter' && filteredResults.length > 0) {
+        e.preventDefault();
+        setActiveSymbol(filteredResults[0].id);
+        onClose();
+      }
+    };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, [open, filteredResults, setActiveSymbol, onClose]);
 
   if (!open) return null;
 

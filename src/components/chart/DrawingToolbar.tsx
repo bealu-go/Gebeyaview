@@ -142,7 +142,7 @@ export const DrawingToolbar: React.FC<DrawingToolbarProps> = ({
     <aside
       ref={railRef}
       aria-label="Chart drawing tools"
-      className="w-[42px] h-full bg-[var(--bg-surface)] border-r border-[var(--border-subtle)] flex flex-col items-center py-1.5 gap-0.5 shrink-0 select-none z-20"
+      className="w-[42px] h-full glass-bar border-r border-[var(--border-subtle)] flex flex-col items-center py-1.5 gap-0.5 shrink-0 select-none z-20"
     >
       <div className="flex-1 w-full flex flex-col items-center gap-0.5 overflow-y-auto overflow-x-hidden no-scrollbar">
         {TOOL_GROUPS.map((group) => {

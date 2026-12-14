@@ -2,7 +2,9 @@ import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
   Activity,
   BarChart3,
+  Bell,
   BellPlus,
+  Briefcase,
   Camera,
   CandlestickChart,
   Check,
@@ -12,6 +14,7 @@ import {
   Download,
   Edit3,
   Filter,
+  GitCompare,
   LayoutGrid,
   LineChart,
   List,
@@ -30,8 +33,9 @@ import {
   Star,
   Trash2,
   Undo2,
+  X,
 } from 'lucide-react';
-import { TIMEFRAMES } from '../../data/catalog';
+import { CORE_INSTRUMENTS, TIMEFRAMES } from '../../data/catalog';
 import { t } from '../../i18n/translations';
 import { useTerminalStore } from '../../store/useTerminalStore';
 import {
@@ -61,6 +65,7 @@ interface TopBarProps {
   onOpenAsianSettings: () => void;
   onOpenDataSettings: () => void;
   onOpenAlerts: () => void;
+  onOpenAlertLog: () => void;
   onOpenScreener: () => void;
   onOpenScripts: () => void;
   onToggleReplay: () => void;
@@ -71,7 +76,7 @@ interface TopBarProps {
   onNotify?: (msg: string) => void;
 }
 
-type PopoverKey = 'intervals' | 'chartType' | 'indicators' | 'split' | 'layout' | 'mobileMore' | null;
+type PopoverKey = 'intervals' | 'chartType' | 'indicators' | 'compare' | 'split' | 'layout' | 'mobileMore' | null;
 
 export const TopBar: React.FC<TopBarProps> = ({
   activeInstrument,
@@ -86,6 +91,7 @@ export const TopBar: React.FC<TopBarProps> = ({
   onOpenAsianSettings,
   onOpenDataSettings,
   onOpenAlerts,
+  onOpenAlertLog,
   onOpenScreener,
   onOpenScripts,
   onToggleReplay,
@@ -136,10 +142,17 @@ export const TopBar: React.FC<TopBarProps> = ({
     toggleWatchlist,
     newsOpen,
     toggleNews,
+    unreadAlertsCount,
+    compareSymbols,
+    addCompareSymbol,
+    removeCompareSymbol,
+    tradingDrawerOpen,
+    toggleTradingDrawer,
   } = useTerminalStore();
 
   const [openPopover, setOpenPopover] = useState<PopoverKey>(null);
   const [indSearch, setIndSearch] = useState('');
+  const [compareSearch, setCompareSearch] = useState('');
   const [tplName, setTplName] = useState('');
   const [renamingLayout, setRenamingLayout] = useState(false);
   const [layoutRenameVal, setLayoutRenameVal] = useState('');
@@ -211,6 +224,8 @@ export const TopBar: React.FC<TopBarProps> = ({
     { key: 'ao', label: 'Awesome Oscillator' },
     { key: 'volumeProfile', label: 'Volume Profile (Visible Range)' },
     { key: 'sessionVolumeProfile', label: 'Session Volume Profile' },
+    { key: 'keyLevels', label: 'Key Levels (PDH / PDL / Killzones)' },
+    { key: 'marketStructure', label: 'Market Structure (BOS / CHoCH / FVG)' },
   ];
 
   const filteredIndicators = useMemo(() => {
@@ -270,7 +285,7 @@ export const TopBar: React.FC<TopBarProps> = ({
   return (
     <header
       ref={headerRef}
-      className="h-11 bg-[var(--bg-surface)] border-b border-[var(--border-subtle)] px-1.5 sm:px-2.5 flex items-center justify-between gap-1 shrink-0 select-none z-30"
+      className="h-11 glass-bar border-b border-[var(--border-subtle)] px-1.5 sm:px-2.5 flex items-center justify-between gap-1 shrink-0 select-none z-30"
     >
       {/* Left Toolbar Strip */}
       <div className="flex-1 flex items-center gap-0.5 sm:gap-1 min-w-0">
@@ -313,19 +328,101 @@ export const TopBar: React.FC<TopBarProps> = ({
               }
             />
           </button>
-          <Tooltip
-            label="Add / Compare symbol"
-            wrapperClassName="relative hidden md:inline-flex"
-          >
-            <Button
-              size="xs"
-              onClick={onOpenSearch}
-              aria-label="Compare or add symbol"
-              className="h-8 w-8 px-0"
-            >
-              <Plus className="w-4 h-4" />
-            </Button>
-          </Tooltip>
+          <div className="relative hidden md:inline-flex">
+            <Tooltip label="Compare / Overlay Symbols (%)">
+              <Button
+                size="xs"
+                active={openPopover === 'compare' || compareSymbols.length > 0}
+                onClick={() => togglePopover('compare')}
+                aria-label="Compare or add symbol overlay"
+                className="h-8 px-1.5 gap-1"
+              >
+                <GitCompare className="w-3.5 h-3.5" />
+                {compareSymbols.length > 0 && (
+                  <span className="text-[10.5px] font-mono-num">{compareSymbols.length}</span>
+                )}
+              </Button>
+            </Tooltip>
+
+            {openPopover === 'compare' && (
+              <div className="absolute left-0 top-full mt-1.5 w-72 rounded-[var(--radius-md)] glass-menu p-2.5 z-50 space-y-2">
+                <div className="flex items-center justify-between text-[11px] font-semibold uppercase tracking-wider text-[var(--text-muted)]">
+                  <span>Compare Overlay (% Scale)</span>
+                  <span className="font-mono-num">{compareSymbols.length}/3</span>
+                </div>
+                <input
+                  type="text"
+                  autoFocus
+                  value={compareSearch}
+                  onChange={(e) => setCompareSearch(e.target.value)}
+                  placeholder="Filter symbol..."
+                  className="w-full h-7 px-2 rounded bg-[var(--bg-input)] border border-[var(--border-default)] text-[12px]"
+                />
+                {compareSymbols.length > 0 && (
+                  <div className="flex flex-wrap gap-1">
+                    {compareSymbols.map((cmp) => (
+                      <span
+                        key={cmp.symbolId}
+                        className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded bg-[var(--bg-elevated)] border border-[var(--border-subtle)] text-[11px]"
+                      >
+                        <span
+                          className="w-2 h-2 rounded-xs"
+                          style={{ backgroundColor: cmp.color }}
+                        />
+                        <span>{cmp.symbolId}</span>
+                        <button
+                          type="button"
+                          onClick={() => removeCompareSymbol(cmp.symbolId)}
+                          className="text-[var(--text-muted)] hover:text-[var(--color-bear)] cursor-pointer"
+                        >
+                          <X className="w-3 h-3" />
+                        </button>
+                      </span>
+                    ))}
+                  </div>
+                )}
+                <div className="max-h-52 overflow-y-auto space-y-0.5">
+                  {CORE_INSTRUMENTS.filter(
+                    (ci) =>
+                      ci.id !== activeInstrument.id &&
+                      (!compareSearch.trim() ||
+                        ci.symbol.toLowerCase().includes(compareSearch.trim().toLowerCase()) ||
+                        ci.displayName.toLowerCase().includes(compareSearch.trim().toLowerCase()))
+                  ).map((ci) => {
+                    const added = compareSymbols.some((c) => c.symbolId === ci.id);
+                    return (
+                      <button
+                        key={ci.id}
+                        type="button"
+                        onClick={() => {
+                          if (added) {
+                            removeCompareSymbol(ci.id);
+                          } else {
+                            if (compareSymbols.length >= 3) {
+                              onNotify?.('Maximum 3 comparison overlays');
+                              return;
+                            }
+                            addCompareSymbol(ci.id);
+                          }
+                        }}
+                        className={`w-full px-2 py-1.5 rounded-[var(--radius-sm)] flex items-center justify-between text-[12px] cursor-pointer ${
+                          added
+                            ? 'bg-[var(--color-accent-soft)] text-[var(--color-accent)] font-medium'
+                            : 'text-[var(--text-primary)] hover:bg-[var(--bg-hover)]'
+                        }`}
+                      >
+                        <span className="truncate">
+                          <span className="font-semibold">{ci.symbol}</span>{' '}
+                          <span className="text-[var(--text-muted)]">{ci.displayName}</span>
+                        </span>
+                        {added && <Check className="w-3.5 h-3.5 shrink-0" />}
+                      </button>
+                    );
+                  })}
+                </div>
+              </div>
+            )}
+          </div>
         </div>
 
         <div className="h-5 w-px bg-[var(--border-subtle)] mx-0.5 shrink-0" />
@@ -614,7 +711,7 @@ export const TopBar: React.FC<TopBarProps> = ({
           )}
         </div>
 
-        {/* Alert & Replay (desktop) */}
+        {/* Alert, Alert Log & Replay (desktop) */}
         <Tooltip label="Create Alert (Alt+A)" wrapperClassName="relative hidden md:inline-flex">
           <Button
             size="xs"
@@ -624,6 +721,22 @@ export const TopBar: React.FC<TopBarProps> = ({
           >
             <BellPlus className="w-4 h-4" />
             <span className="hidden xl:inline">Alert</span>
+          </Button>
+        </Tooltip>
+
+        <Tooltip label="Triggered Alert Log" wrapperClassName="relative hidden md:inline-flex">
+          <Button
+            size="xs"
+            onClick={onOpenAlertLog}
+            aria-label="Triggered Alert Log"
+            className="h-8 w-8 px-0 relative"
+          >
+            <Bell className="w-4 h-4" />
+            {unreadAlertsCount > 0 && (
+              <span className="absolute -top-0.5 -right-0.5 min-w-[15px] h-[15px] px-1 rounded-full bg-[var(--color-bear)] text-white text-[9.5px] font-mono-num font-bold flex items-center justify-center">
+                {unreadAlertsCount > 9 ? '9+' : unreadAlertsCount}
+              </span>
+            )}
           </Button>
         </Tooltip>
 
@@ -966,6 +1079,19 @@ export const TopBar: React.FC<TopBarProps> = ({
           </Button>
         </Tooltip>
 
+        <Tooltip label="Paper Trading Drawer" wrapperClassName="relative hidden md:inline-flex">
+          <Button
+            size="xs"
+            active={tradingDrawerOpen}
+            onClick={toggleTradingDrawer}
+            aria-label="Paper Trading Drawer"
+            className="h-8 px-2 gap-1.5"
+          >
+            <Briefcase className="w-4 h-4" />
+            <span className="hidden 2xl:inline">Trade</span>
+          </Button>
+        </Tooltip>
+
         <Tooltip label="Forex Factory News" wrapperClassName="relative hidden md:inline-flex">
           <Button
             size="xs"
@@ -1143,6 +1269,35 @@ export const TopBar: React.FC<TopBarProps> = ({
 
               {/* Secondary Actions */}
               <div className="pt-2 border-t border-[var(--border-subtle)] space-y-0.5">
+                <button
+                  type="button"
+                  onClick={() => {
+                    toggleTradingDrawer();
+                    setOpenPopover(null);
+                  }}
+                  className="w-full h-10 px-2.5 rounded-[var(--radius-sm)] flex items-center gap-2.5 text-[13px] text-[var(--text-primary)] hover:bg-[var(--bg-hover)] cursor-pointer text-left"
+                >
+                  <Briefcase className="w-4 h-4 text-[var(--text-secondary)]" />
+                  <span>Paper Trading & Journal</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    onOpenAlertLog();
+                    setOpenPopover(null);
+                  }}
+                  className="w-full h-10 px-2.5 rounded-[var(--radius-sm)] flex items-center justify-between text-[13px] text-[var(--text-primary)] hover:bg-[var(--bg-hover)] cursor-pointer text-left"
+                >
+                  <span className="flex items-center gap-2.5">
+                    <Bell className="w-4 h-4 text-[var(--text-secondary)]" />
+                    <span>Triggered Alert Log</span>
+                  </span>
+                  {unreadAlertsCount > 0 && (
+                    <span className="px-1.5 py-0.5 rounded bg-[var(--color-bear)] text-white text-[10px] font-mono-num">
+                      {unreadAlertsCount}
+                    </span>
+                  )}
+                </button>
                 <button
                   type="button"
                   onClick={() => {

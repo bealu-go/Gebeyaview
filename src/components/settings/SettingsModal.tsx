@@ -6,11 +6,13 @@ import {
   ChevronDown,
   Clock,
   Database,
+  Download,
   LayoutGrid,
   LineChart,
   RotateCcw,
   Sliders,
   TrendingUp,
+  Upload,
   X,
 } from 'lucide-react';
 import { t } from '../../i18n/translations';
@@ -121,6 +123,8 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
     setDataSource,
     lowBandwidth,
     setLowBandwidth,
+    exportWorkspaceBackup,
+    importWorkspaceBackup,
     resetPreferences,
   } = useTerminalStore();
 
@@ -129,6 +133,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
   const [tplIncludeInterval, setTplIncludeInterval] = useState(false);
   const [footerTplOpen, setFooterTplOpen] = useState(false);
   const [footerTplName, setFooterTplName] = useState('');
+  const [backupStatus, setBackupStatus] = useState<string | null>(null);
   const snapshotRef = React.useRef<Record<string, unknown> | null>(null);
 
   useEffect(() => {
@@ -1208,6 +1213,35 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                     onChange={(c) => updateChartSettings({ tradeNotifications: c })}
                   />
                 </SettingRow>
+                <SettingRow label="Paper starting balance ($)" hint="Used when resetting paper account">
+                  <input
+                    type="number"
+                    min={100}
+                    step={100}
+                    value={chartSettings.paperStartingBalance}
+                    onChange={(e) =>
+                      updateChartSettings({
+                        paperStartingBalance: Math.max(100, Number(e.target.value) || 10000),
+                      })
+                    }
+                    className="w-28 h-8 px-2 rounded-[var(--radius-sm)] bg-[var(--bg-input)] border border-[var(--border-default)] font-mono-num text-[13px]"
+                  />
+                </SettingRow>
+                <SettingRow label="Default risk per trade (%)" hint="Used by Order Ticket size calculator">
+                  <input
+                    type="number"
+                    min={0.1}
+                    max={25}
+                    step={0.25}
+                    value={chartSettings.defaultRiskPct}
+                    onChange={(e) =>
+                      updateChartSettings({
+                        defaultRiskPct: Math.min(25, Math.max(0.1, Number(e.target.value) || 1)),
+                      })
+                    }
+                    className="w-24 h-8 px-2 rounded-[var(--radius-sm)] bg-[var(--bg-input)] border border-[var(--border-default)] font-mono-num text-[13px]"
+                  />
+                </SettingRow>
               </>
             )}
 
@@ -1575,6 +1609,57 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                     onChange={(c) => updateChartSettings({ confirmClearDrawings: c })}
                   />
                 </SettingRow>
+
+                <SettingRow
+                  label="Workspace Backup (JSON)"
+                  hint="Export or restore drawings, layouts, alerts, watchlists, and paper trades"
+                >
+                  <Button
+                    size="xs"
+                    variant="secondary"
+                    onClick={() => {
+                      const json = exportWorkspaceBackup();
+                      const blob = new Blob([json], { type: 'application/json' });
+                      const url = URL.createObjectURL(blob);
+                      const a = document.createElement('a');
+                      a.href = url;
+                      a.download = `gebeyaview-backup-${new Date().toISOString().slice(0, 10)}.json`;
+                      a.click();
+                      URL.revokeObjectURL(url);
+                      setBackupStatus('Exported workspace backup JSON.');
+                    }}
+                  >
+                    <Download className="w-3.5 h-3.5" />
+                    <span>Export JSON</span>
+                  </Button>
+                  <label className="inline-flex items-center gap-1.5 h-7 px-2.5 rounded-[var(--radius-sm)] bg-[var(--bg-elevated)] hover:bg-[var(--bg-hover)] border border-[var(--border-subtle)] text-[12px] font-medium text-[var(--text-primary)] cursor-pointer">
+                    <Upload className="w-3.5 h-3.5" />
+                    <span>Import JSON</span>
+                    <input
+                      type="file"
+                      accept=".json,application/json"
+                      className="sr-only"
+                      onChange={(e) => {
+                        const file = e.target.files?.[0];
+                        if (!file) return;
+                        file.text().then((txt) => {
+                          const res = importWorkspaceBackup(txt);
+                          setBackupStatus(
+                            res.ok
+                              ? 'Workspace restored from backup!'
+                              : `Import failed: ${res.error ?? 'Invalid file'}`
+                          );
+                        });
+                        e.target.value = '';
+                      }}
+                    />
+                  </label>
+                </SettingRow>
+                {backupStatus && (
+                  <div className="text-[12px] text-[var(--color-accent)] pb-1">
+                    {backupStatus}
+                  </div>
+                )}
 
                 <div className="pt-3 space-y-2 text-[13px] text-[var(--text-secondary)]">
                   <div className="text-[12px] font-semibold uppercase tracking-wider text-[var(--text-muted)]">

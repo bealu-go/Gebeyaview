@@ -2,17 +2,23 @@ import React, { useEffect, useMemo, useState } from 'react';
 import {
   ArrowLeftRight,
   BellPlus,
+  Calendar,
   Eye,
   EyeOff,
+  Maximize2,
+  Minimize2,
   RotateCcw,
   Settings,
   X,
 } from 'lucide-react';
 import { CORE_INSTRUMENTS, TIMEFRAMES } from '../../data/catalog';
+import { fetchForexFactoryEvents } from '../../data/forexFactory';
+import { getInstrumentById } from '../../data/providers/ProviderRegistry';
 import { useTerminalStore } from '../../store/useTerminalStore';
 import {
   Candle,
   FeedProvenance,
+  ForexFactoryEvent,
   IndicatorSettings,
   Instrument,
   ReplayTrade,
@@ -67,8 +73,11 @@ interface ChartWorkspaceProps {
   provenance?: FeedProvenance;
   fitSignal: number;
   zoomRequest: { seq: number; dir: 'in' | 'out' } | null;
+  panRequest?: { seq: number; bars: number } | null;
+  goToTimeRequest?: { seq: number; timeSec: number } | null;
   isActivePane?: boolean;
   isSplitPane?: boolean;
+  isMaximizedPane?: boolean;
   paneTimeframe?: Timeframe;
   onChangePaneSymbol?: (symbolId: string) => void;
   onChangePaneTimeframe?: (tf: Timeframe) => void;
@@ -76,7 +85,10 @@ interface ChartWorkspaceProps {
   onCrosshairTimeChange?: (timeSec: number | null) => void;
   replayTrades?: ReplayTrade[];
   onFocusPane?: () => void;
+  onToggleMaximizePane?: () => void;
+  onOpenGoToDate?: () => void;
   onQuickAlert?: (price: number) => void;
+  onOpenOrderTicket?: (price?: number) => void;
   onResetView?: () => void;
   onOpenObjectTree?: () => void;
   onOpenSettings?: (tab?: 'symbol' | 'indicators' | 'asian' | 'trading') => void;
@@ -106,8 +118,11 @@ export const ChartWorkspace: React.FC<ChartWorkspaceProps> = ({
   provenance,
   fitSignal,
   zoomRequest,
+  panRequest,
+  goToTimeRequest,
   isActivePane = true,
   isSplitPane = false,
+  isMaximizedPane = false,
   paneTimeframe,
   onChangePaneSymbol,
   onChangePaneTimeframe,
@@ -115,7 +130,10 @@ export const ChartWorkspace: React.FC<ChartWorkspaceProps> = ({
   onCrosshairTimeChange,
   replayTrades = [],
   onFocusPane,
+  onToggleMaximizePane,
+  onOpenGoToDate,
   onQuickAlert,
+  onOpenOrderTicket,
   onResetView,
   onOpenObjectTree,
   onOpenSettings,
@@ -124,6 +142,8 @@ export const ChartWorkspace: React.FC<ChartWorkspaceProps> = ({
 }) => {
   const {
     theme,
+    dataSource,
+    lowBandwidth,
     timezoneId,
     setTimezoneId,
     timeframe,
@@ -157,6 +177,10 @@ export const ChartWorkspace: React.FC<ChartWorkspaceProps> = ({
     removeDrawing,
     reorderDrawing,
     undoLastDrawing,
+    redoLastDrawing,
+    compareSymbols,
+    removeCompareSymbol,
+    toggleCompareSymbol,
   } = useTerminalStore();
 
   const [hovered, setHovered] = useState<{
@@ -179,9 +203,22 @@ export const ChartWorkspace: React.FC<ChartWorkspaceProps> = ({
   const [copiedText, setCopiedText] = useState<string | null>(null);
   const [tzMenuOpen, setTzMenuOpen] = useState(false);
   const [mobileIndExpanded, setMobileIndExpanded] = useState(false);
+  const [economicEvents, setEconomicEvents] = useState<ForexFactoryEvent[]>([]);
 
   const effectiveTimeframe = paneTimeframe ?? timeframe;
   const tfStep = TIMEFRAMES.find((t) => t.id === effectiveTimeframe)?.seconds ?? 900;
+
+  useEffect(() => {
+    let cancelled = false;
+    fetchForexFactoryEvents()
+      .then((res) => {
+        if (!cancelled) setEconomicEvents(res.events);
+      })
+      .catch(() => {});
+    return () => {
+      cancelled = true;
+    };
+  }, []);
 
   useEffect(() => {
     const id = window.setInterval(() => {
@@ -296,6 +333,10 @@ export const ChartWorkspace: React.FC<ChartWorkspaceProps> = ({
       items.push({ key: 'sessionVolumeProfile', label: 'Session VP', color: '#a855f7' });
     if (indicators.asianSession)
       items.push({ key: 'asianSession', label: 'Asian Session Settings by - Gebeyaview', color: asianSessionSettings.arhColor });
+    if (indicators.keyLevels)
+      items.push({ key: 'keyLevels', label: 'Key Levels (PDH/PDL/Killzones)', color: '#38bdf8' });
+    if (indicators.marketStructure)
+      items.push({ key: 'marketStructure', label: 'Market Structure (BOS/CHoCH/FVG)', color: '#089981' });
     return items;
   }, [
     indicators,
@@ -317,7 +358,7 @@ export const ChartWorkspace: React.FC<ChartWorkspaceProps> = ({
   const statusBgStyle = chartSettings.statusBgEnabled
     ? {
         backgroundColor: hexToRgba(
-          chartSettings.statusBgColor || '#0b0e14',
+          chartSettings.statusBgColor || (theme === 'light' ? '#ffffff' : '#0b0e14'),
           (chartSettings.statusBgOpacity ?? 65) / 100
         ),
       }
@@ -371,6 +412,17 @@ export const ChartWorkspace: React.FC<ChartWorkspaceProps> = ({
     >
       {/* Main Chart Canvas Area */}
       <div className="flex-1 min-h-0 flex flex-col relative">
+        {/* Optional Currency/Unit Badge above active price scale */}
+        {chartSettings.showCurrencyLabel && (
+          <div
+            className={`absolute top-1.5 z-10 pointer-events-none px-1.5 py-0.5 rounded text-[10px] font-mono-num font-semibold bg-[var(--bg-elevated)]/85 border border-[var(--border-subtle)] text-[var(--text-secondary)] backdrop-blur-sm ${
+              chartSettings.scalePosition === 'left' ? 'left-2' : 'right-2'
+            }`}
+          >
+            {instrument.quoteAsset}
+          </div>
+        )}
+
         {/* Optional Chart Watermark */}
         {chartSettings.showWatermark && (
           <div
@@ -451,8 +503,14 @@ export const ChartWorkspace: React.FC<ChartWorkspaceProps> = ({
             </div>
           )}
 
-          {isSplitPane && (onChangePaneSymbol || (!syncTimeframe && onChangePaneTimeframe)) && (
-            <div className="pointer-events-auto flex items-center gap-1 mt-1">
+          {(isSplitPane || isMaximizedPane) && (onChangePaneSymbol || (!syncTimeframe && onChangePaneTimeframe) || onToggleMaximizePane) && (
+            <div
+              className="pointer-events-auto flex items-center gap-1 mt-1"
+              onDoubleClick={(e) => {
+                if ((e.target as HTMLElement).closest('select,button')) return;
+                onToggleMaximizePane?.();
+              }}
+            >
               {onChangePaneSymbol && (
                 <select
                   aria-label="Pane symbol"
@@ -483,6 +541,25 @@ export const ChartWorkspace: React.FC<ChartWorkspaceProps> = ({
                     </option>
                   ))}
                 </select>
+              )}
+              {onToggleMaximizePane && (
+                <button
+                  type="button"
+                  title={isMaximizedPane ? 'Restore split layout (Esc)' : 'Maximize chart pane'}
+                  aria-label={isMaximizedPane ? 'Restore split layout' : 'Maximize chart pane'}
+                  onClick={onToggleMaximizePane}
+                  className={`h-6 px-1.5 rounded border text-[11px] inline-flex items-center gap-1 cursor-pointer transition-colors ${
+                    isMaximizedPane
+                      ? 'bg-[var(--color-accent-soft)] border-[var(--color-accent)]/50 text-[var(--color-accent)]'
+                      : 'bg-[var(--bg-surface)]/90 border-[var(--border-subtle)] text-[var(--text-secondary)] hover:text-[var(--text-primary)] hover:bg-[var(--bg-hover)]'
+                  }`}
+                >
+                  {isMaximizedPane ? (
+                    <Minimize2 className="w-3 h-3" />
+                  ) : (
+                    <Maximize2 className="w-3 h-3" />
+                  )}
+                </button>
               )}
             </div>
           )}
@@ -695,6 +772,45 @@ export const ChartWorkspace: React.FC<ChartWorkspaceProps> = ({
               </div>
             </div>
           )}
+          {/* Compare Overlay Chips */}
+          {!isSplitPane && compareSymbols.length > 0 && (
+            <div className="mt-1 flex flex-wrap items-center gap-1.5 pointer-events-auto">
+              {compareSymbols.map((cmp) => {
+                const inst = getInstrumentById(cmp.symbolId);
+                return (
+                  <div
+                    key={cmp.symbolId}
+                    className={`inline-flex items-center gap-1.5 px-1.5 py-0.5 rounded-[var(--radius-sm)] bg-[var(--bg-surface)]/85 border border-[var(--border-subtle)] text-[11.5px] ${
+                      cmp.visible ? '' : 'opacity-50'
+                    }`}
+                  >
+                    <span
+                      className="w-2 h-2 rounded-xs shrink-0"
+                      style={{ backgroundColor: cmp.color }}
+                    />
+                    <span className="font-semibold text-[var(--text-primary)]">{inst.symbol}</span>
+                    <span className="text-[10.5px] text-[var(--text-muted)]">%</span>
+                    <button
+                      type="button"
+                      title={cmp.visible ? 'Hide comparison' : 'Show comparison'}
+                      onClick={() => toggleCompareSymbol(cmp.symbolId)}
+                      className="p-0.5 text-[var(--text-muted)] hover:text-[var(--text-primary)] cursor-pointer"
+                    >
+                      {cmp.visible ? <Eye className="w-3 h-3" /> : <EyeOff className="w-3 h-3" />}
+                    </button>
+                    <button
+                      type="button"
+                      title="Remove comparison"
+                      onClick={() => removeCompareSymbol(cmp.symbolId)}
+                      className="p-0.5 text-[var(--text-muted)] hover:text-[var(--color-bear)] cursor-pointer"
+                    >
+                      <X className="w-3 h-3" />
+                    </button>
+                  </div>
+                );
+              })}
+            </div>
+          )}
         </div>
 
         {loading && candles.length === 0 ? (
@@ -704,6 +820,9 @@ export const ChartWorkspace: React.FC<ChartWorkspaceProps> = ({
         ) : (
           <LightweightChartCanvas
             symbolId={instrument.id}
+            symbolLabel={instrument.symbol}
+            displayName={instrument.displayName}
+            assetClass={instrument.assetClass}
             timeframe={effectiveTimeframe}
             candles={candles}
             timeframeSeconds={tfStep}
@@ -719,6 +838,7 @@ export const ChartWorkspace: React.FC<ChartWorkspaceProps> = ({
             alerts={symbolAlerts}
             positions={symbolPositions}
             customEvents={symbolEvents}
+            economicEvents={economicEvents}
             drawingTool={drawingTool}
             stayInDrawingMode={stayInDrawingMode}
             drawings={drawings}
@@ -727,15 +847,24 @@ export const ChartWorkspace: React.FC<ChartWorkspaceProps> = ({
             indicatorsHidden={indicatorsHidden}
             fitSignal={fitSignal}
             zoomRequest={zoomRequest}
+            panRequest={panRequest}
+            goToTimeRequest={goToTimeRequest}
             rangeRequest={rangeRequest}
             replayTrades={replayTrades}
             syncedCrosshairTime={syncedCrosshairTime}
             onCrosshairTimeChange={onCrosshairTimeChange}
+            dataSource={dataSource}
+            lowBandwidth={lowBandwidth}
+            compareSymbols={isSplitPane ? [] : compareSymbols}
+            onQuickAlert={onQuickAlert}
+            onOpenSymbolSettings={() => onOpenSettings?.('symbol')}
+            onOpenOrderTicketAtPrice={onOpenOrderTicket ? (p) => onOpenOrderTicket(p) : undefined}
             onAddDrawing={(d) => addDrawing(instrument.id, d)}
             onUpdateDrawing={(d) => updateDrawing(instrument.id, d)}
             onRemoveDrawing={(id) => removeDrawing(instrument.id, id)}
             onReorderDrawing={(id, act) => reorderDrawing(instrument.id, id, act)}
             onUndoDrawing={() => undoLastDrawing(instrument.id)}
+            onRedoDrawing={() => redoLastDrawing(instrument.id)}
             onSetDrawingTool={setDrawingTool}
             onReversePosition={(id) => reversePosition(id, displayPrice)}
             onHoverCandle={(c, prev) => setHovered({ candle: c, prev })}
@@ -745,7 +874,7 @@ export const ChartWorkspace: React.FC<ChartWorkspaceProps> = ({
       </div>
 
       {/* TradingView-style Bottom Range Bar + Live Clock & Scale Toggles */}
-      <div className="h-9 sm:h-8 px-2 border-t border-[var(--border-subtle)] bg-[var(--bg-surface)] flex items-center justify-between gap-2 shrink-0 select-none text-[12.5px] sm:text-[12px]">
+      <div className="h-9 sm:h-8 px-2 border-t border-[var(--border-subtle)] glass-bar flex items-center justify-between gap-2 shrink-0 select-none text-[12.5px] sm:text-[12px]">
         {/* Left: Quick Time Range Presets */}
         <div className="flex-1 min-w-0 flex items-center gap-0.5 overflow-x-auto no-scrollbar">
           {RANGE_PRESETS.map((rp) => (
@@ -773,9 +902,21 @@ export const ChartWorkspace: React.FC<ChartWorkspaceProps> = ({
                 setActiveRange(null);
                 onResetView();
               }}
-              className="ml-1 p-1.5 rounded-[var(--radius-sm)] text-[var(--text-muted)] hover:text-[var(--text-primary)] hover:bg-[var(--bg-hover)] cursor-pointer"
+              className="ml-1 p-1.5 rounded-[var(--radius-sm)] text-[var(--text-muted)] hover:text-[var(--text-primary)] hover:bg-[var(--bg-hover)] cursor-pointer shrink-0"
             >
               <RotateCcw className="w-3.5 h-3.5" />
+            </button>
+          )}
+          {onOpenGoToDate && (
+            <button
+              type="button"
+              title="Go to date & time (Alt+G)"
+              aria-label="Go to date"
+              onClick={onOpenGoToDate}
+              className="px-1.5 py-1 rounded-[var(--radius-sm)] text-[var(--text-muted)] hover:text-[var(--text-primary)] hover:bg-[var(--bg-hover)] cursor-pointer inline-flex items-center gap-1 whitespace-nowrap shrink-0"
+            >
+              <Calendar className="w-3.5 h-3.5" />
+              <span className="hidden lg:inline text-[11.5px]">Go to</span>
             </button>
           )}
         </div>
@@ -908,6 +1049,7 @@ export const ChartWorkspace: React.FC<ChartWorkspaceProps> = ({
           }}
           onAddAlert={(p) => onQuickAlert?.(p)}
           onQuickOrder={(side, px, size) => handlePaperOrder(side, px, size)}
+          onOpenOrderTicket={onOpenOrderTicket ? (p) => onOpenOrderTicket(p) : undefined}
           onOpenObjectTree={() => onOpenObjectTree?.()}
           onOpenSettings={() => onOpenSettings?.('symbol')}
         />

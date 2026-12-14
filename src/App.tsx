@@ -21,16 +21,20 @@ import { normalizeCandles } from './data/providers/MarketDataProvider';
 import { AuthModal } from './components/auth/AuthModal';
 import { KeyboardShortcutsModal } from './components/auth/KeyboardShortcutsModal';
 import { ProfileModal } from './components/auth/ProfileModal';
+import { AlertLogModal } from './components/chart/AlertLogModal';
 import { AlertsModal } from './components/chart/AlertsModal';
 import { ChartWorkspace } from './components/chart/ChartWorkspace';
 import { DrawingToolbar } from './components/chart/DrawingToolbar';
 import { FloatingFavoritesBar } from './components/chart/FloatingFavoritesBar';
 import { ObjectTreeModal } from './components/chart/ObjectTreeModal';
+import { ChangeIntervalModal, GoToDateModal } from './components/chart/QuickJumpModals';
 import { ScriptStudioModal } from './components/chart/ScriptStudioModal';
 import { TopBar } from './components/layout/TopBar';
 import { ForexFactoryNews } from './components/news/ForexFactoryNews';
 import { ScreenerModal } from './components/scanner/ScreenerModal';
 import { SettingsModal, SettingsTab } from './components/settings/SettingsModal';
+import { OrderTicketModal } from './components/trading/OrderTicketModal';
+import { TradingDrawer } from './components/trading/TradingDrawer';
 import { SymbolSearchModal } from './components/watchlist/SymbolSearchModal';
 import { WatchlistPanel } from './components/watchlist/WatchlistPanel';
 import { WatchlistRail } from './components/watchlist/WatchlistRail';
@@ -59,12 +63,19 @@ interface SplitPaneLoaderProps {
   quote?: TickerQuote;
   fitSignal: number;
   zoomRequest: { seq: number; dir: 'in' | 'out' } | null;
+  panRequest?: { seq: number; bars: number } | null;
+  goToTimeRequest?: { seq: number; timeSec: number } | null;
   isActivePane: boolean;
+  isMaximizedPane?: boolean;
+  hidden?: boolean;
   syncedCrosshairTime: number | null;
   onCrosshairTimeChange: (paneIdx: number, timeSec: number | null) => void;
   onChangePaneSymbol: (symbolId: string) => void;
   onFocusPane: () => void;
+  onToggleMaximizePane?: () => void;
+  onOpenGoToDate?: () => void;
   onQuickAlert: (price: number) => void;
+  onOpenOrderTicket?: (price?: number) => void;
   onResetView: () => void;
   onOpenObjectTree: () => void;
   onOpenSettings: (tab?: SettingsTab) => void;
@@ -77,12 +88,19 @@ const SplitPaneChart: React.FC<SplitPaneLoaderProps> = ({
   quote,
   fitSignal,
   zoomRequest,
+  panRequest,
+  goToTimeRequest,
   isActivePane,
+  isMaximizedPane = false,
+  hidden = false,
   syncedCrosshairTime,
   onCrosshairTimeChange,
   onChangePaneSymbol,
   onFocusPane,
+  onToggleMaximizePane,
+  onOpenGoToDate,
   onQuickAlert,
+  onOpenOrderTicket,
   onResetView,
   onOpenObjectTree,
   onOpenSettings,
@@ -141,7 +159,7 @@ const SplitPaneChart: React.FC<SplitPaneLoaderProps> = ({
 
   return (
     <div
-      className={`flex-1 min-w-0 min-h-0 flex flex-col border ${
+      className={`${hidden ? 'hidden' : 'flex'} flex-1 min-w-0 min-h-0 flex-col border ${
         isActivePane ? 'border-[var(--color-accent)]/60' : 'border-[var(--border-subtle)]'
       }`}
     >
@@ -153,15 +171,21 @@ const SplitPaneChart: React.FC<SplitPaneLoaderProps> = ({
         provenance={paneProvenance}
         fitSignal={fitSignal}
         zoomRequest={zoomRequest}
+        panRequest={panRequest}
+        goToTimeRequest={goToTimeRequest}
         isActivePane={isActivePane}
         isSplitPane
+        isMaximizedPane={isMaximizedPane}
         paneTimeframe={effectiveTimeframe}
         onChangePaneSymbol={onChangePaneSymbol}
         onChangePaneTimeframe={setLocalTimeframe}
         syncedCrosshairTime={syncedCrosshairTime}
         onCrosshairTimeChange={(t) => onCrosshairTimeChange(paneIndex, t)}
         onFocusPane={onFocusPane}
+        onToggleMaximizePane={onToggleMaximizePane}
+        onOpenGoToDate={onOpenGoToDate}
         onQuickAlert={onQuickAlert}
+        onOpenOrderTicket={onOpenOrderTicket}
         onResetView={onResetView}
         onOpenObjectTree={onOpenObjectTree}
         onOpenSettings={(t) => onOpenSettings(t)}
@@ -181,6 +205,7 @@ export const App: React.FC = () => {
     activeSymbol,
     setActiveSymbol,
     timeframe,
+    setTimeframe,
     splitMode,
     splitSymbols,
     setSplitSymbol,
@@ -194,9 +219,18 @@ export const App: React.FC = () => {
     addAlertHistory,
     drawingsBySymbol,
     chartSettings,
+    updateChartSettings,
     drawingsPanelVisible,
+    drawingsHidden,
+    toggleDrawingsHidden,
     setDrawingTool,
     addPosition,
+    positions,
+    pendingOrders,
+    fillPendingOrder,
+    closePosition,
+    tradingDrawerOpen,
+    compareSymbols,
   } = useTerminalStore();
 
   const [candles, setCandles] = useState<Candle[]>([]);
@@ -206,11 +240,23 @@ export const App: React.FC = () => {
   const [quotes, setQuotes] = useState<Record<string, TickerQuote>>({});
   const prevQuotePriceRef = useRef<Record<string, number>>({});
   const alertCandlesCacheRef = useRef<Record<string, { fetchedAt: number; candles: Candle[] }>>({});
+  const processedExecIdsRef = useRef<Set<string>>(new Set());
 
   const [searchOpen, setSearchOpen] = useState(false);
+  const [searchInitialQuery, setSearchInitialQuery] = useState('');
+  const [intervalLauncher, setIntervalLauncher] = useState<{ open: boolean; initialQuery: string }>({
+    open: false,
+    initialQuery: '',
+  });
+  const [goToDateOpen, setGoToDateOpen] = useState(false);
   const [settingsOpen, setSettingsOpen] = useState(false);
   const [settingsTab, setSettingsTab] = useState<SettingsTab>('symbol');
   const [alertsOpen, setAlertsOpen] = useState(false);
+  const [alertLogOpen, setAlertLogOpen] = useState(false);
+  const [orderTicketState, setOrderTicketState] = useState<{
+    open: boolean;
+    initialPrice?: number;
+  }>({ open: false });
   const [quickAlertPrice, setQuickAlertPrice] = useState<number | undefined>(undefined);
   const [screenerOpen, setScreenerOpen] = useState(false);
   const [scriptsOpen, setScriptsOpen] = useState(false);
@@ -222,8 +268,10 @@ export const App: React.FC = () => {
   const [profileOpen, setProfileOpen] = useState(false);
   const [shortcutsOpen, setShortcutsOpen] = useState(false);
   const [mobileDrawOpen, setMobileDrawOpen] = useState(false);
+  const [hoveredBarTime, setHoveredBarTime] = useState<number | null>(null);
 
   const [activePaneIdx, setActivePaneIdx] = useState(0);
+  const [maximizedPaneIdx, setMaximizedPaneIdx] = useState<number | null>(null);
   const [crosshairSync, setCrosshairSync] = useState<{
     time: number | null;
     sourcePane: number;
@@ -232,6 +280,14 @@ export const App: React.FC = () => {
   const [zoomRequest, setZoomRequest] = useState<{
     seq: number;
     dir: 'in' | 'out';
+  } | null>(null);
+  const [panRequest, setPanRequest] = useState<{
+    seq: number;
+    bars: number;
+  } | null>(null);
+  const [goToTimeRequest, setGoToTimeRequest] = useState<{
+    seq: number;
+    timeSec: number;
   } | null>(null);
 
   // Bar Replay & Isolated Replay Paper Trading Ledger
@@ -280,6 +336,26 @@ export const App: React.FC = () => {
     quotes[activeInstrument.id]?.price ??
     (candles.length > 0 ? candles[candles.length - 1].close : 0);
 
+  // Clear maximized pane when switching back to single-chart mode
+  useEffect(() => {
+    if (splitMode === '1x1') setMaximizedPaneIdx(null);
+  }, [splitMode]);
+
+  const anyModalOpen =
+    searchOpen ||
+    intervalLauncher.open ||
+    goToDateOpen ||
+    settingsOpen ||
+    alertsOpen ||
+    alertLogOpen ||
+    orderTicketState.open ||
+    screenerOpen ||
+    scriptsOpen ||
+    objectTreeOpen ||
+    authModal.open ||
+    profileOpen ||
+    shortcutsOpen;
+
   // Global keyboard shortcuts (TradingView parity)
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
@@ -287,10 +363,12 @@ export const App: React.FC = () => {
       const inInput =
         target?.tagName === 'INPUT' ||
         target?.tagName === 'TEXTAREA' ||
+        target?.tagName === 'SELECT' ||
         target?.isContentEditable;
 
       if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 'k') {
         e.preventDefault();
+        setSearchInitialQuery('');
         setSearchOpen((v) => !v);
         return;
       }
@@ -302,10 +380,23 @@ export const App: React.FC = () => {
         return;
       }
 
+      if ((e.metaKey || e.ctrlKey) && e.altKey && e.key.toLowerCase() === 'h') {
+        e.preventDefault();
+        toggleDrawingsHidden();
+        pushToast(drawingsHidden ? 'Drawings shown' : 'Drawings hidden');
+        return;
+      }
+
       if (inInput) return;
+
+      if (e.key === 'Escape' && maximizedPaneIdx !== null && !anyModalOpen) {
+        setMaximizedPaneIdx(null);
+        return;
+      }
 
       if (e.key === '/') {
         e.preventDefault();
+        setSearchInitialQuery('');
         setSearchOpen(true);
         return;
       }
@@ -318,6 +409,24 @@ export const App: React.FC = () => {
         } else if (k === 'r') {
           e.preventDefault();
           setFitSignal((n) => n + 1);
+        } else if (k === 'g') {
+          e.preventDefault();
+          setGoToDateOpen(true);
+        } else if (k === 'l') {
+          e.preventDefault();
+          const nextMode = chartSettings.scaleMode === 'log' ? 'normal' : 'log';
+          updateChartSettings({ scaleMode: nextMode });
+          pushToast(nextMode === 'log' ? 'Logarithmic scale ON' : 'Regular scale');
+        } else if (k === 'p') {
+          e.preventDefault();
+          const nextMode = chartSettings.scaleMode === 'percentage' ? 'normal' : 'percentage';
+          updateChartSettings({ scaleMode: nextMode });
+          pushToast(nextMode === 'percentage' ? 'Percentage scale ON' : 'Regular scale');
+        } else if (k === 'i') {
+          e.preventDefault();
+          const nextInv = !chartSettings.invertScale;
+          updateChartSettings({ invertScale: nextInv });
+          pushToast(nextInv ? 'Inverted price scale ON' : 'Normal price scale');
         } else if (k === 'a') {
           e.preventDefault();
           setQuickAlertPrice(currentPrice || undefined);
@@ -371,15 +480,95 @@ export const App: React.FC = () => {
           if (chartSettings.executionSounds) playTerminalBeep('trade');
           pushToast(`Sell 1 ${activeInstrument.symbol} @ ${currentPrice.toFixed(2)}`);
         }
+        return;
+      }
+
+      if (anyModalOpen) return;
+
+      // Full Order Ticket shortcut (Shift + T)
+      if (e.shiftKey && !e.ctrlKey && !e.metaKey && !e.altKey && e.key.toLowerCase() === 't') {
+        e.preventDefault();
+        setOrderTicketState({ open: true, initialPrice: currentPrice || undefined });
+        return;
+      }
+
+      // Watchlist symbol stepping (ArrowUp / ArrowDown / Space)
+      if (
+        !e.shiftKey &&
+        !e.ctrlKey &&
+        !e.metaKey &&
+        !e.altKey &&
+        (e.key === 'ArrowUp' || e.key === 'ArrowDown' || (e.key === ' ' && target?.tagName !== 'BUTTON'))
+      ) {
+        if (watchlist.length > 0) {
+          e.preventDefault();
+          const curIdx = watchlist.indexOf(activeSymbol);
+          const delta = e.key === 'ArrowUp' ? -1 : 1;
+          const nextIdx =
+            curIdx === -1 ? 0 : (curIdx + delta + watchlist.length) % watchlist.length;
+          setActiveSymbol(watchlist[nextIdx]);
+          return;
+        }
+      }
+
+      // Keyboard bar panning (Left/Right arrows, Ctrl+Arrows for fast jump)
+      if (!e.shiftKey && (e.key === 'ArrowLeft' || e.key === 'ArrowRight')) {
+        e.preventDefault();
+        const step = e.ctrlKey || e.metaKey ? 24 : 4;
+        setPanRequest((prev) => ({
+          seq: (prev?.seq ?? 0) + 1,
+          bars: e.key === 'ArrowLeft' ? -step : step,
+        }));
+        return;
+      }
+
+      // Keyboard chart zoom (+ / = / -)
+      if (!e.ctrlKey && !e.metaKey) {
+        if (e.key === '+' || e.key === '=') {
+          e.preventDefault();
+          setZoomRequest((prev) => ({ seq: (prev?.seq ?? 0) + 1, dir: 'in' }));
+          return;
+        }
+        if (e.key === '-' || e.key === '_') {
+          e.preventDefault();
+          setZoomRequest((prev) => ({ seq: (prev?.seq ?? 0) + 1, dir: 'out' }));
+          return;
+        }
+        if (e.key === ',') {
+          e.preventDefault();
+          setIntervalLauncher({ open: true, initialQuery: '' });
+          return;
+        }
+        if (/^[0-9]$/.test(e.key)) {
+          e.preventDefault();
+          setIntervalLauncher({ open: true, initialQuery: e.key });
+          return;
+        }
+        if (/^[a-zA-Z]$/.test(e.key)) {
+          e.preventDefault();
+          setSearchInitialQuery(e.key.toUpperCase());
+          setSearchOpen(true);
+          return;
+        }
       }
     };
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
   }, [
+    anyModalOpen,
+    maximizedPaneIdx,
     currentPrice,
+    activeSymbol,
+    setActiveSymbol,
+    watchlist,
     activeInstrument.id,
     activeInstrument.symbol,
     chartSettings.executionSounds,
+    chartSettings.scaleMode,
+    chartSettings.invertScale,
+    drawingsHidden,
+    updateChartSettings,
+    toggleDrawingsHidden,
     setDrawingTool,
     addPosition,
     pushToast,
@@ -706,18 +895,19 @@ export const App: React.FC = () => {
     pushToast,
   ]);
 
-  // Subscribe watchlist + alert symbols quotes
+  // Subscribe watchlist + alert + compare symbols quotes
   const allTrackedInstruments = useMemo(() => {
     const ids = new Set<string>([
       ...CORE_INSTRUMENTS.map((i) => i.id),
       ...pinnedSymbols,
       ...watchlist,
       ...splitSymbols,
+      ...compareSymbols.map((c) => c.symbolId),
       ...alerts.filter((a) => a.active).map((a) => a.symbolId),
       activeSymbol,
     ]);
     return Array.from(ids).map((id) => getInstrumentById(id));
-  }, [watchlist, pinnedSymbols, splitSymbols, alerts, activeSymbol]);
+  }, [watchlist, pinnedSymbols, splitSymbols, compareSymbols, alerts, activeSymbol]);
 
   useEffect(() => {
     const unsub = subscribeWatchlistQuotes(
@@ -735,6 +925,109 @@ export const App: React.FC = () => {
     if (!replayActive) return candles;
     return candles.slice(0, Math.max(20, Math.min(candles.length, replayIndex)));
   }, [candles, replayActive, replayIndex]);
+
+  // Auto-execute working Limit/Stop/Stop-Limit orders & open Position SL/TP brackets
+  useEffect(() => {
+    const lastActiveBar =
+      displayCandles.length > 0 ? displayCandles[displayCandles.length - 1] : null;
+
+    for (const ord of pendingOrders) {
+      if (ord.status !== 'working') continue;
+      if (processedExecIdsRef.current.has(`ord:${ord.id}`)) continue;
+      const q = quotes[ord.symbolId];
+      const useBar = ord.symbolId === activeInstrument.id && lastActiveBar;
+      const lo = useBar ? lastActiveBar.low : q?.price;
+      const hi = useBar ? lastActiveBar.high : q?.price;
+      const mark = useBar ? lastActiveBar.close : q?.price;
+      if (lo === undefined || hi === undefined || mark === undefined) continue;
+
+      let filledPrice: number | null = null;
+      if (ord.orderType === 'limit' && ord.limitPrice !== undefined) {
+        if (ord.side === 'long' && lo <= ord.limitPrice) {
+          filledPrice = Math.min(ord.limitPrice, mark);
+        } else if (ord.side === 'short' && hi >= ord.limitPrice) {
+          filledPrice = Math.max(ord.limitPrice, mark);
+        }
+      } else if (ord.orderType === 'stop' && ord.stopPrice !== undefined) {
+        if (ord.side === 'long' && hi >= ord.stopPrice) {
+          filledPrice = Math.max(ord.stopPrice, mark);
+        } else if (ord.side === 'short' && lo <= ord.stopPrice) {
+          filledPrice = Math.min(ord.stopPrice, mark);
+        }
+      } else if (
+        ord.orderType === 'stop_limit' &&
+        ord.stopPrice !== undefined &&
+        ord.limitPrice !== undefined
+      ) {
+        const stopHit =
+          ord.side === 'long' ? hi >= ord.stopPrice : lo <= ord.stopPrice;
+        if (stopHit && lo <= ord.limitPrice && hi >= ord.limitPrice) {
+          filledPrice = ord.limitPrice;
+        }
+      }
+
+      if (filledPrice !== null) {
+        processedExecIdsRef.current.add(`ord:${ord.id}`);
+        fillPendingOrder(ord.id, filledPrice);
+        if (chartSettings.executionSounds) playTerminalBeep('trade');
+        if (chartSettings.tradeNotifications) {
+          pushToast(
+            `Filled ${ord.side.toUpperCase()} ${ord.orderType.replace('_', '-')} ${ord.symbolId} @ ${filledPrice.toFixed(2)}`
+          );
+        }
+      }
+    }
+
+    for (const pos of positions) {
+      if (processedExecIdsRef.current.has(`pos:${pos.id}`)) continue;
+      const q = quotes[pos.symbolId];
+      const useBar = pos.symbolId === activeInstrument.id && lastActiveBar;
+      const lo = useBar ? lastActiveBar.low : q?.price;
+      const hi = useBar ? lastActiveBar.high : q?.price;
+      if (lo === undefined || hi === undefined) continue;
+
+      let exitPx: number | null = null;
+      let reason = '';
+      if (pos.slPrice !== undefined) {
+        if (pos.side === 'long' && lo <= pos.slPrice) {
+          exitPx = pos.slPrice;
+          reason = 'SL';
+        } else if (pos.side === 'short' && hi >= pos.slPrice) {
+          exitPx = pos.slPrice;
+          reason = 'SL';
+        }
+      }
+      if (exitPx === null && pos.tpPrice !== undefined) {
+        if (pos.side === 'long' && hi >= pos.tpPrice) {
+          exitPx = pos.tpPrice;
+          reason = 'TP';
+        } else if (pos.side === 'short' && lo <= pos.tpPrice) {
+          exitPx = pos.tpPrice;
+          reason = 'TP';
+        }
+      }
+
+      if (exitPx !== null) {
+        processedExecIdsRef.current.add(`pos:${pos.id}`);
+        closePosition(pos.id, exitPx);
+        if (chartSettings.executionSounds) playTerminalBeep('trade');
+        if (chartSettings.tradeNotifications) {
+          pushToast(`${reason} hit on ${pos.symbolId} @ ${exitPx.toFixed(2)}`);
+        }
+      }
+    }
+  }, [
+    displayCandles,
+    quotes,
+    pendingOrders,
+    positions,
+    activeInstrument.id,
+    fillPendingOrder,
+    closePosition,
+    chartSettings.executionSounds,
+    chartSettings.tradeNotifications,
+    pushToast,
+  ]);
 
   const lastReplayBar =
     displayCandles.length > 0 ? displayCandles[displayCandles.length - 1] : null;
@@ -915,7 +1208,9 @@ export const App: React.FC = () => {
   };
 
   const splitGridClass =
-    splitMode === '2x1'
+    maximizedPaneIdx !== null
+      ? 'flex flex-col'
+      : splitMode === '2x1'
       ? 'grid grid-cols-1 md:grid-cols-2 grid-rows-2 md:grid-rows-1'
       : splitMode === '1x2'
       ? 'grid grid-cols-1 grid-rows-2'
@@ -936,7 +1231,10 @@ export const App: React.FC = () => {
 
   const handlePaneCrosshairChange = useCallback((paneIdx: number, t: number | null) => {
     setCrosshairSync({ time: t, sourcePane: paneIdx });
-  }, []);
+    if (paneIdx === activePaneIdx) {
+      setHoveredBarTime(t);
+    }
+  }, [activePaneIdx]);
 
   return (
     <div className="h-full w-full flex flex-col bg-[var(--bg-canvas)] text-[var(--text-primary)] overflow-hidden">
@@ -948,7 +1246,10 @@ export const App: React.FC = () => {
         candles={displayCandles}
         mobileDrawOpen={mobileDrawOpen}
         onToggleMobileDraw={() => setMobileDrawOpen((v) => !v)}
-        onOpenSearch={() => setSearchOpen(true)}
+        onOpenSearch={() => {
+          setSearchInitialQuery('');
+          setSearchOpen(true);
+        }}
         onOpenSettings={() => {
           setSettingsTab('symbol');
           setSettingsOpen(true);
@@ -965,6 +1266,7 @@ export const App: React.FC = () => {
           setQuickAlertPrice(currentPrice || undefined);
           setAlertsOpen(true);
         }}
+        onOpenAlertLog={() => setAlertLogOpen(true)}
         onOpenScreener={() => setScreenerOpen(true)}
         onOpenScripts={() => setScriptsOpen(true)}
         onToggleReplay={() => {
@@ -1056,7 +1358,9 @@ export const App: React.FC = () => {
           className={`flex-1 min-w-0 min-h-0 overflow-hidden relative ${splitGridClass}`}
         >
           <div
-            className={`flex-1 min-w-0 min-h-0 flex flex-col ${
+            className={`${
+              maximizedPaneIdx !== null && maximizedPaneIdx !== 0 ? 'hidden' : 'flex'
+            } flex-1 min-w-0 min-h-0 flex-col ${
               paneCount > 1
                 ? activePaneIdx === 0
                   ? 'border border-[var(--color-accent)]/60'
@@ -1072,8 +1376,11 @@ export const App: React.FC = () => {
               provenance={provenance}
               fitSignal={fitSignal}
               zoomRequest={zoomRequest}
+              panRequest={activePaneIdx === 0 ? panRequest : null}
+              goToTimeRequest={activePaneIdx === 0 ? goToTimeRequest : null}
               isActivePane={activePaneIdx === 0}
               isSplitPane={paneCount > 1}
+              isMaximizedPane={maximizedPaneIdx === 0}
               onChangePaneSymbol={(sym) => setActiveSymbol(sym)}
               syncedCrosshairTime={
                 syncCrosshair && paneCount > 1 && crosshairSync.sourcePane !== 0
@@ -1083,10 +1390,17 @@ export const App: React.FC = () => {
               onCrosshairTimeChange={(t) => handlePaneCrosshairChange(0, t)}
               replayTrades={replayActive ? replayTrades : []}
               onFocusPane={() => setActivePaneIdx(0)}
+              onToggleMaximizePane={() =>
+                setMaximizedPaneIdx((cur) => (cur === 0 ? null : 0))
+              }
+              onOpenGoToDate={() => setGoToDateOpen(true)}
               onQuickAlert={(p) => {
                 setQuickAlertPrice(p);
                 setAlertsOpen(true);
               }}
+              onOpenOrderTicket={(p) =>
+                setOrderTicketState({ open: true, initialPrice: p ?? (currentPrice || undefined) })
+              }
               onResetView={() => setFitSignal((n) => n + 1)}
               onOpenObjectTree={() => setObjectTreeOpen(true)}
               onOpenSettings={(tab) => {
@@ -1110,7 +1424,11 @@ export const App: React.FC = () => {
                   quote={quotes[sym]}
                   fitSignal={fitSignal}
                   zoomRequest={zoomRequest}
+                  panRequest={activePaneIdx === pIdx ? panRequest : null}
+                  goToTimeRequest={activePaneIdx === pIdx ? goToTimeRequest : null}
                   isActivePane={activePaneIdx === pIdx}
+                  isMaximizedPane={maximizedPaneIdx === pIdx}
+                  hidden={maximizedPaneIdx !== null && maximizedPaneIdx !== pIdx}
                   syncedCrosshairTime={
                     syncCrosshair && crosshairSync.sourcePane !== pIdx ? crosshairSync.time : null
                   }
@@ -1120,10 +1438,20 @@ export const App: React.FC = () => {
                     setActivePaneIdx(pIdx);
                     setActiveSymbol(sym);
                   }}
+                  onToggleMaximizePane={() =>
+                    setMaximizedPaneIdx((cur) => (cur === pIdx ? null : pIdx))
+                  }
+                  onOpenGoToDate={() => setGoToDateOpen(true)}
                   onQuickAlert={(p) => {
                     setQuickAlertPrice(p);
                     setAlertsOpen(true);
                   }}
+                  onOpenOrderTicket={(p) =>
+                    setOrderTicketState({
+                      open: true,
+                      initialPrice: p ?? (quotes[sym]?.price || currentPrice || undefined),
+                    })
+                  }
                   onResetView={() => setFitSignal((n) => n + 1)}
                   onOpenObjectTree={() => setObjectTreeOpen(true)}
                   onOpenSettings={(tab) => {
@@ -1290,7 +1618,12 @@ export const App: React.FC = () => {
           {watchlistOpen ? (
             <WatchlistPanel
               quotes={quotes}
-              onOpenSearch={() => setSearchOpen(true)}
+              activeCandles={displayCandles}
+              hoveredTime={hoveredBarTime}
+              onOpenSearch={() => {
+                setSearchInitialQuery('');
+                setSearchOpen(true);
+              }}
             />
           ) : (
             <WatchlistRail quotes={quotes} />
@@ -1304,7 +1637,12 @@ export const App: React.FC = () => {
             <div className="h-full w-[88vw] max-w-[380px] touch-auto overscroll-contain">
               <WatchlistPanel
                 quotes={quotes}
-                onOpenSearch={() => setSearchOpen(true)}
+                activeCandles={displayCandles}
+                hoveredTime={hoveredBarTime}
+                onOpenSearch={() => {
+                  setSearchInitialQuery('');
+                  setSearchOpen(true);
+                }}
                 isDrawer
               />
             </div>
@@ -1312,9 +1650,45 @@ export const App: React.FC = () => {
         )}
       </div>
 
+      {tradingDrawerOpen && (
+        <TradingDrawer
+          quotes={quotes}
+          onOpenOrderTicket={() =>
+            setOrderTicketState({ open: true, initialPrice: currentPrice || undefined })
+          }
+          onSelectSymbol={(sym) => setActiveSymbol(sym)}
+          onNotify={pushToast}
+        />
+      )}
+
       <FloatingFavoritesBar />
       <ForexFactoryNews />
-      <SymbolSearchModal open={searchOpen} onClose={() => setSearchOpen(false)} />
+      <SymbolSearchModal
+        open={searchOpen}
+        initialQuery={searchInitialQuery}
+        onClose={() => {
+          setSearchOpen(false);
+          setSearchInitialQuery('');
+        }}
+      />
+      <ChangeIntervalModal
+        open={intervalLauncher.open}
+        initialQuery={intervalLauncher.initialQuery}
+        currentTimeframe={timeframe}
+        onSelect={(tf) => {
+          setTimeframe(tf);
+          pushToast(`Interval changed to ${tf.toUpperCase()}`);
+        }}
+        onClose={() => setIntervalLauncher({ open: false, initialQuery: '' })}
+      />
+      <GoToDateModal
+        open={goToDateOpen}
+        candles={displayCandles}
+        onJumpToTime={(timeSec) =>
+          setGoToTimeRequest((prev) => ({ seq: (prev?.seq ?? 0) + 1, timeSec }))
+        }
+        onClose={() => setGoToDateOpen(false)}
+      />
       <SettingsModal
         open={settingsOpen}
         initialTab={settingsTab}
@@ -1328,6 +1702,20 @@ export const App: React.FC = () => {
         initialPrice={quickAlertPrice}
         onClose={() => setAlertsOpen(false)}
       />
+      <AlertLogModal
+        open={alertLogOpen}
+        onClose={() => setAlertLogOpen(false)}
+        onSelectSymbol={(sym) => setActiveSymbol(sym)}
+      />
+      {orderTicketState.open && (
+        <OrderTicketModal
+          instrument={activeInstrument}
+          lastPrice={currentPrice}
+          initialPrice={orderTicketState.initialPrice}
+          onClose={() => setOrderTicketState({ open: false })}
+          onNotify={pushToast}
+        />
+      )}
       <ScreenerModal
         open={screenerOpen}
         quotes={quotes}

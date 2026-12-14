@@ -255,6 +255,8 @@ export interface ChartSettings {
 
   // Behavior
   confirmClearDrawings: boolean;
+  paperStartingBalance: number;
+  defaultRiskPct: number;
 }
 
 export interface IndicatorSettings {
@@ -284,6 +286,8 @@ export interface IndicatorSettings {
   asianSession: boolean;
   volumeProfile: boolean;
   sessionVolumeProfile: boolean;
+  keyLevels: boolean;
+  marketStructure: boolean;
 }
 
 export type IndicatorPlotType = 'line' | 'histogram' | 'area' | 'circles';
@@ -403,8 +407,16 @@ export type DrawingToolMode =
   | 'pricenote'
   | 'emoji'
   | 'headshoulders'
+  | 'headshoulders_inv'
+  | 'headshoulders_sloped'
+  | 'headshoulders_complex'
   | 'elliott_impulse'
   | 'elliott_corr'
+  | 'elliott_zigzag'
+  | 'elliott_flat'
+  | 'elliott_triangle'
+  | 'elliott_wedge'
+  | 'elliott_combo'
   | 'long'
   | 'short'
   | 'pricerange'
@@ -413,6 +425,7 @@ export type DrawingToolMode =
   | 'cycleline'
   | 'cycleband'
   | 'anchored_vwap'
+  | 'anchored_vp'
   | 'measure';
 
 export type MarkerEndStyle = 'none' | 'arrow' | 'circle' | 'square' | 'cross';
@@ -450,9 +463,11 @@ export interface DrawingStyleProps {
   labelBgColor?: string;
   labelBgOpacity?: number;
   showStats?: boolean;
+  label?: string;
   visibleIntervals?: Timeframe[] | 'all' | 'current';
   createdInterval?: Timeframe;
   locked?: boolean;
+  folderId?: string;
 }
 
 export interface TwoPointDrawing extends DrawingStyleProps {
@@ -475,14 +490,14 @@ export interface TwoPointDrawing extends DrawingStyleProps {
     | 'gannswing'
     | 'regression'
     | 'rect'
-    | 'rect90'
     | 'ellipse'
     | 'arrow'
     | 'pricerange'
     | 'daterange'
     | 'range'
     | 'cycleline'
-    | 'cycleband';
+    | 'cycleband'
+    | 'anchored_vp';
   p1: ChartPoint;
   p2: ChartPoint;
 }
@@ -495,6 +510,7 @@ export interface ThreePointDrawing extends DrawingStyleProps {
     | 'disjoint'
     | 'fibext'
     | 'fibchannel'
+    | 'rect90'
     | 'triangle'
     | 'pitchfork'
     | 'andrews'
@@ -518,8 +534,16 @@ export interface PolyDrawing extends DrawingStyleProps {
     | 'highlighter'
     | 'path'
     | 'headshoulders'
+    | 'headshoulders_inv'
+    | 'headshoulders_sloped'
+    | 'headshoulders_complex'
     | 'elliott_impulse'
-    | 'elliott_corr';
+    | 'elliott_corr'
+    | 'elliott_zigzag'
+    | 'elliott_flat'
+    | 'elliott_triangle'
+    | 'elliott_wedge'
+    | 'elliott_combo';
   points: ChartPoint[];
 }
 
@@ -677,3 +701,49 @@ export interface ForexFactoryEvent {
   previous: string;
   actual?: string;
 }
+
+export type WatchlistFlagColor = 'red' | 'green' | 'blue' | 'orange' | 'purple';
+
+export interface CompareOverlayItem {
+  symbolId: string;
+  color: string;
+  visible: boolean;
+}
+
+export interface DrawingFolder {
+  id: string;
+  name: string;
+  hidden?: boolean;
+  locked?: boolean;
+  collapsed?: boolean;
+}
+
+export interface PendingOrder {
+  id: string;
+  symbolId: string;
+  side: 'long' | 'short';
+  orderType: 'limit' | 'stop' | 'stop_limit';
+  limitPrice: number;
+  stopPrice?: number;
+  size: number;
+  tpPrice?: number;
+  slPrice?: number;
+  status: 'working' | 'filled' | 'cancelled';
+  createdAt: number;
+}
+
+export interface ClosedPaperTrade {
+  id: string;
+  symbolId: string;
+  side: 'long' | 'short';
+  size: number;
+  entryPrice: number;
+  exitPrice: number;
+  openedAt: number;
+  closedAt: number;
+  realizedPnl: number;
+  rMultiple?: number;
+  setupTag?: string;
+  notes?: string;
+}
+

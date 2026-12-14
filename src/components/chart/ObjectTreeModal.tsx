@@ -1,9 +1,12 @@
-import React, { useEffect } from 'react';
+import React, { useEffect, useState } from 'react';
 import {
   Activity,
   Bell,
+  Edit3,
   Eye,
   EyeOff,
+  Folder,
+  FolderPlus,
   Layers,
   Lock,
   Settings,
@@ -52,6 +55,8 @@ const INDICATOR_LABELS: Record<keyof IndicatorSettings, string> = {
   asianSession: 'Asian Session Settings by - Gebeyaview',
   volumeProfile: 'Visible Range Volume Profile',
   sessionVolumeProfile: 'Session Volume Profile',
+  keyLevels: 'Key Levels (PDH/PDL/Killzones)',
+  marketStructure: 'Market Structure (BOS/CHoCH/FVG)',
 };
 
 export const ObjectTreeModal: React.FC<ObjectTreeModalProps> = ({
@@ -80,7 +85,18 @@ export const ObjectTreeModal: React.FC<ObjectTreeModalProps> = ({
     positionsHidden,
     togglePositionsHidden,
     closePosition,
+    drawingFoldersBySymbol,
+    createDrawingFolder,
+    renameDrawingFolder,
+    toggleDrawingFolderHidden,
+    toggleDrawingFolderLocked,
+    deleteDrawingFolder,
+    assignDrawingFolder,
   } = useTerminalStore();
+
+  const [newFolderName, setNewFolderName] = useState('');
+  const [editingFolderId, setEditingFolderId] = useState<string | null>(null);
+  const [editingFolderName, setEditingFolderName] = useState('');
 
   useEffect(() => {
     if (!open) return;
@@ -92,6 +108,8 @@ export const ObjectTreeModal: React.FC<ObjectTreeModalProps> = ({
   }, [open, onClose]);
 
   if (!open) return null;
+
+  const folders = drawingFoldersBySymbol[symbolId] ?? [];
 
   const drawings = drawingsBySymbol[symbolId] ?? [];
   const activeIndicators = (Object.keys(indicators) as (keyof IndicatorSettings)[]).filter(
@@ -221,6 +239,122 @@ export const ObjectTreeModal: React.FC<ObjectTreeModalProps> = ({
               </div>
             </div>
 
+            {/* Drawing Folders */}
+            <form
+              onSubmit={(e) => {
+                e.preventDefault();
+                const name = newFolderName.trim();
+                if (!name) return;
+                createDrawingFolder(symbolId, name);
+                setNewFolderName('');
+              }}
+              className="flex items-center gap-1.5"
+            >
+              <input
+                type="text"
+                value={newFolderName}
+                onChange={(e) => setNewFolderName(e.target.value)}
+                placeholder="New drawing folder..."
+                className="flex-1 h-7 px-2.5 rounded-[var(--radius-sm)] bg-[var(--bg-input)] border border-[var(--border-default)] text-[12px]"
+              />
+              <Button type="submit" size="xs" variant="secondary" className="h-7 gap-1">
+                <FolderPlus className="w-3.5 h-3.5" />
+                <span>Folder</span>
+              </Button>
+            </form>
+
+            {folders.length > 0 && (
+              <div className="space-y-1">
+                {folders.map((f) => {
+                  const countInFolder = drawings.filter((d) => d.folderId === f.id).length;
+                  return (
+                    <div
+                      key={f.id}
+                      className="px-2.5 py-2 rounded-[var(--radius-sm)] bg-[var(--bg-surface)]/80 border border-[var(--border-subtle)] flex items-center justify-between gap-2"
+                    >
+                      <div className="flex items-center gap-2 min-w-0 flex-1">
+                        <Folder className="w-4 h-4 text-[var(--color-accent)] shrink-0" />
+                        {editingFolderId === f.id ? (
+                          <form
+                            onSubmit={(e) => {
+                              e.preventDefault();
+                              if (editingFolderName.trim()) {
+                                renameDrawingFolder(symbolId, f.id, editingFolderName.trim());
+                              }
+                              setEditingFolderId(null);
+                            }}
+                            className="flex-1 flex items-center gap-1"
+                          >
+                            <input
+                              type="text"
+                              autoFocus
+                              value={editingFolderName}
+                              onChange={(e) => setEditingFolderName(e.target.value)}
+                              onBlur={() => {
+                                if (editingFolderName.trim()) {
+                                  renameDrawingFolder(symbolId, f.id, editingFolderName.trim());
+                                }
+                                setEditingFolderId(null);
+                              }}
+                              className="flex-1 h-6 px-1.5 rounded bg-[var(--bg-input)] border border-[var(--border-default)] text-[12px]"
+                            />
+                          </form>
+                        ) : (
+                          <span
+                            className={`truncate text-[12.5px] font-medium ${
+                              f.hidden ? 'opacity-50 line-through' : ''
+                            }`}
+                          >
+                            {f.name}{' '}
+                            <span className="text-[11px] font-mono-num text-[var(--text-muted)]">
+                              ({countInFolder})
+                            </span>
+                          </span>
+                        )}
+                      </div>
+                      <div className="flex items-center gap-1 shrink-0">
+                        <button
+                          type="button"
+                          title="Rename folder"
+                          onClick={() => {
+                            setEditingFolderId(f.id);
+                            setEditingFolderName(f.name);
+                          }}
+                          className="p-1 rounded hover:bg-[var(--bg-hover)] text-[var(--text-muted)] cursor-pointer"
+                        >
+                          <Edit3 className="w-3.5 h-3.5" />
+                        </button>
+                        <button
+                          type="button"
+                          title={f.hidden ? 'Show folder drawings' : 'Hide folder drawings'}
+                          onClick={() => toggleDrawingFolderHidden(symbolId, f.id)}
+                          className="p-1 rounded hover:bg-[var(--bg-hover)] text-[var(--text-secondary)] cursor-pointer"
+                        >
+                          {f.hidden ? <EyeOff className="w-3.5 h-3.5" /> : <Eye className="w-3.5 h-3.5" />}
+                        </button>
+                        <button
+                          type="button"
+                          title={f.locked ? 'Unlock folder drawings' : 'Lock folder drawings'}
+                          onClick={() => toggleDrawingFolderLocked(symbolId, f.id)}
+                          className="p-1 rounded hover:bg-[var(--bg-hover)] text-[var(--text-secondary)] cursor-pointer"
+                        >
+                          {f.locked ? <Lock className="w-3.5 h-3.5" /> : <Unlock className="w-3.5 h-3.5" />}
+                        </button>
+                        <button
+                          type="button"
+                          title="Delete folder"
+                          onClick={() => deleteDrawingFolder(symbolId, f.id)}
+                          className="p-1 rounded hover:bg-[var(--color-bear-soft)] text-[var(--text-muted)] hover:text-[var(--color-bear)] cursor-pointer"
+                        >
+                          <Trash2 className="w-3.5 h-3.5" />
+                        </button>
+                      </div>
+                    </div>
+                  );
+                })}
+              </div>
+            )}
+
             {drawings.length === 0 ? (
               <div className="px-3 py-2.5 rounded-[var(--radius-sm)] bg-[var(--bg-elevated)]/40 text-[var(--text-muted)] text-[12.5px]">
                 No drawings on {symbolLabel}.
@@ -244,6 +378,23 @@ export const ObjectTreeModal: React.FC<ObjectTreeModalProps> = ({
                       </span>
                     </div>
                     <div className="flex items-center gap-1 shrink-0">
+                      {folders.length > 0 && (
+                        <select
+                          aria-label="Assign drawing folder"
+                          value={d.folderId ?? ''}
+                          onChange={(e) =>
+                            assignDrawingFolder(symbolId, d.id, e.target.value || undefined)
+                          }
+                          className="h-6 max-w-[100px] px-1 rounded bg-[var(--bg-input)] border border-[var(--border-subtle)] text-[11px] text-[var(--text-secondary)] cursor-pointer"
+                        >
+                          <option value="">No folder</option>
+                          {folders.map((f) => (
+                            <option key={f.id} value={f.id}>
+                              {f.name}
+                            </option>
+                          ))}
+                        </select>
+                      )}
                       <button
                         type="button"
                         title={d.locked ? 'Unlock' : 'Lock'}

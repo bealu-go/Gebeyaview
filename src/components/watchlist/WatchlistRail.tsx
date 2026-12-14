@@ -1,5 +1,5 @@
 import React from 'react';
-import { Activity, PanelRightOpen } from 'lucide-react';
+import { Activity, BarChart3, PanelRightOpen } from 'lucide-react';
 import { getInstrumentById } from '../../data/providers/ProviderRegistry';
 import { t } from '../../i18n/translations';
 import { useTerminalStore } from '../../store/useTerminalStore';
@@ -26,7 +26,7 @@ export const WatchlistRail: React.FC<WatchlistRailProps> = ({ quotes }) => {
   return (
     <aside
       aria-label="Collapsed watchlist rail"
-      className="w-[var(--rail-width)] bg-[var(--bg-surface)] border-l border-[var(--border-subtle)] flex flex-col items-center shrink-0 select-none"
+      className="w-[var(--rail-width)] glass-bar border-l border-[var(--border-subtle)] flex flex-col items-center shrink-0 select-none"
     >
       <div className="w-full border-b border-[var(--border-subtle)] flex flex-col items-center py-1.5 gap-1 shrink-0">
         <Tooltip label={t(language, 'expandWatchlist')} side="left">
@@ -53,6 +53,19 @@ export const WatchlistRail: React.FC<WatchlistRailProps> = ({ quotes }) => {
             className="w-8 h-8 rounded-[var(--radius-sm)] flex items-center justify-center text-[var(--text-secondary)] hover:text-[var(--color-accent)] hover:bg-[var(--bg-hover)] cursor-pointer transition-colors"
           >
             <Activity className="w-4 h-4" />
+          </button>
+        </Tooltip>
+        <Tooltip label="Data Window" side="left">
+          <button
+            type="button"
+            onClick={() => {
+              setRightPanelTab('data');
+              setWatchlistOpen(true);
+            }}
+            aria-label="Open Data Window"
+            className="w-8 h-8 rounded-[var(--radius-sm)] flex items-center justify-center text-[var(--text-secondary)] hover:text-[var(--color-accent)] hover:bg-[var(--bg-hover)] cursor-pointer transition-colors"
+          >
+            <BarChart3 className="w-4 h-4" />
           </button>
         </Tooltip>
       </div>

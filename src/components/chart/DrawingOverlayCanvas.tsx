@@ -5,10 +5,9 @@ import {
   Copy,
   Edit3,
   GripVertical,
-  LayoutTemplate,
   Lock,
   MoreHorizontal,
-  Settings,
+  Plus,
   Trash2,
   Unlock,
   X,
@@ -23,6 +22,7 @@ import {
   ChartSettings,
   CustomChartEvent,
   DrawingToolMode,
+  ForexFactoryEvent,
   LineStyleMode,
   MarkerEndStyle,
   PriceAlert,
@@ -31,6 +31,10 @@ import {
 } from '../../types/market';
 import { computeAsianSessions, hexToRgba } from '../../utils/asianSession';
 import { computeVolumeProfile, computeVWAP, precisionFor } from '../../utils/indicators';
+import {
+  computeKeyLevelsAndKillzones,
+  computeMarketStructure,
+} from '../../utils/marketStructure';
 import { ColorPickerPopover } from '../ui/ColorPickerPopover';
 import { StrokeStylePicker, StrokeWidthPicker } from '../ui/StrokeControls';
 import { DrawingContextMenu } from './DrawingContextMenu';
@@ -52,15 +56,23 @@ interface DrawingOverlayCanvasProps {
   alerts: PriceAlert[];
   positions: SimulatedPosition[];
   customEvents: CustomChartEvent[];
+  economicEvents?: ForexFactoryEvent[];
   asianSessionEnabled: boolean;
   asianSessionSettings: AsianSessionSettings;
   volumeProfileEnabled?: boolean;
   sessionVolumeProfileEnabled?: boolean;
+  keyLevelsEnabled?: boolean;
+  marketStructureEnabled?: boolean;
+  utcOffsetHours?: number;
+  onQuickAlertAtPrice?: (price: number) => void;
+  onOpenOrderTicketAtPrice?: (price: number) => void;
+  onOpenSymbolSettings?: () => void;
   onAddDrawing: (d: ChartDrawing) => void;
   onUpdateDrawing: (d: ChartDrawing) => void;
   onRemoveDrawing: (id: string) => void;
   onReorderDrawing: (id: string, action: 'front' | 'back' | 'up' | 'down') => void;
   onUndoDrawing: () => void;
+  onRedoDrawing?: () => void;
   onSetDrawingTool: (tool: DrawingToolMode) => void;
   onReversePosition?: (id: string) => void;
 }
@@ -174,12 +186,84 @@ interface DragState {
   handleKey?: string;
   startPoint: ChartPoint;
   startLogical: number;
+  startX: number;
   startY: number;
   orig: ChartDrawing;
 }
 
 function isSelectionTool(tool: DrawingToolMode): boolean {
   return tool === 'crosshair' || tool === 'dot' || tool === 'arrow_cursor';
+}
+
+function isSquareConstraintType(type: ChartDrawing['type'] | DrawingToolMode): boolean {
+  return (
+    type === 'rect' ||
+    type === 'rect90' ||
+    type === 'ellipse' ||
+    type === 'gannbox' ||
+    type === 'gannsquare'
+  );
+}
+
+function rect90Corners(
+  x1: number,
+  y1: number,
+  x2: number,
+  y2: number,
+  x3: number,
+  y3: number
+): [{ x: number; y: number }, { x: number; y: number }, { x: number; y: number }, { x: number; y: number }] {
+  const dx = x2 - x1;
+  const dy = y2 - y1;
+  const len = Math.hypot(dx, dy) || 1;
+  const nx = -dy / len;
+  const ny = dx / len;
+  const hOff = (x3 - x1) * nx + (y3 - y1) * ny;
+  return [
+    { x: x1, y: y1 },
+    { x: x2, y: y2 },
+    { x: x2 + nx * hOff, y: y2 + ny * hOff },
+    { x: x1 + nx * hOff, y: y1 + ny * hOff },
+  ];
+}
+
+function getAnchorPointForHandle(orig: ChartDrawing, handleKey: string): ChartPoint | null {
+  if ('points' in orig) {
+    if (handleKey.startsWith('pt_')) {
+      const idx = Number(handleKey.slice(3));
+      if (idx > 0 && idx < orig.points.length) return orig.points[idx - 1];
+      if (idx === 0 && orig.points.length > 1) return orig.points[1];
+    }
+    return null;
+  }
+  if (orig.type === 'long' || orig.type === 'short') {
+    if (handleKey === 'end') return orig.entry;
+    return null;
+  }
+  if (
+    orig.type === 'rect' ||
+    orig.type === 'range' ||
+    orig.type === 'pricerange' ||
+    orig.type === 'daterange' ||
+    orig.type === 'ellipse' ||
+    orig.type === 'gannbox' ||
+    orig.type === 'gannsquare'
+  ) {
+    if (handleKey === 'p1') return orig.p2;
+    if (handleKey === 'p2') return orig.p1;
+    if (handleKey === 'c12') return { time: orig.p2.time, price: orig.p1.price };
+    if (handleKey === 'c21') return { time: orig.p1.time, price: orig.p2.price };
+    return null;
+  }
+  if ('p3' in orig && orig.p3) {
+    if (handleKey === 'p1') return orig.p2;
+    if (handleKey === 'p2') return orig.p1;
+    return orig.p2;
+  }
+  if ('p2' in orig && orig.p2) {
+    return handleKey === 'p1' ? orig.p2 : orig.p1;
+  }
+  return null;
 }
 
 function isTwoPointTool(tool: DrawingToolMode): boolean {
@@ -201,19 +285,20 @@ function isTwoPointTool(tool: DrawingToolMode): boolean {
     tool === 'gannswing' ||
     tool === 'regression' ||
     tool === 'rect' ||
-    tool === 'rect90' ||
     tool === 'ellipse' ||
     tool === 'arrow' ||
     tool === 'pricerange' ||
     tool === 'daterange' ||
     tool === 'range' ||
     tool === 'cycleline' ||
-    tool === 'cycleband'
+    tool === 'cycleband' ||
+    tool === 'anchored_vp'
   );
 }
 
 function isThreePointTool(tool: DrawingToolMode): boolean {
   return (
+    tool === 'rect90' ||
     tool === 'channel' ||
     tool === 'flatchannel' ||
     tool === 'disjoint' ||
@@ -230,8 +315,16 @@ function isPolyTool(tool: DrawingToolMode): boolean {
   return (
     tool === 'path' ||
     tool === 'headshoulders' ||
+    tool === 'headshoulders_inv' ||
+    tool === 'headshoulders_sloped' ||
+    tool === 'headshoulders_complex' ||
     tool === 'elliott_impulse' ||
-    tool === 'elliott_corr'
+    tool === 'elliott_corr' ||
+    tool === 'elliott_zigzag' ||
+    tool === 'elliott_flat' ||
+    tool === 'elliott_triangle' ||
+    tool === 'elliott_wedge' ||
+    tool === 'elliott_combo'
   );
 }
 
@@ -277,7 +370,7 @@ function shiftDrawingWithMapper(
       slPrice: movePriceOnly(d.slPrice),
     };
   }
-  if ('p3' in d) {
+  if ('p3' in d && d.p3) {
     return { ...d, p1: movePt(d.p1), p2: movePt(d.p2), p3: movePt(d.p3) };
   }
   if ('p2' in d && d.p2) {
@@ -323,7 +416,6 @@ function updateDrawingHandle(
   }
   if (
     orig.type === 'rect' ||
-    orig.type === 'rect90' ||
     orig.type === 'range' ||
     orig.type === 'pricerange' ||
     orig.type === 'daterange' ||
@@ -347,9 +439,21 @@ function updateDrawingHandle(
         p2: { time: pt.time, price: orig.p2.price },
       };
     }
+    if (handleKey === 'tm') {
+      return { ...orig, p1: { ...orig.p1, price: pt.price } };
+    }
+    if (handleKey === 'bm') {
+      return { ...orig, p2: { ...orig.p2, price: pt.price } };
+    }
+    if (handleKey === 'lm') {
+      return { ...orig, p1: { ...orig.p1, time: pt.time } };
+    }
+    if (handleKey === 'rm') {
+      return { ...orig, p2: { ...orig.p2, time: pt.time } };
+    }
     return orig;
   }
-  if ('p3' in orig) {
+  if ('p3' in orig && orig.p3) {
     if (handleKey === 'p1') return { ...orig, p1: pt };
     if (handleKey === 'p2') return { ...orig, p2: pt };
     return { ...orig, p3: pt };
@@ -420,15 +524,23 @@ export const DrawingOverlayCanvas: React.FC<DrawingOverlayCanvasProps> = ({
   alerts,
   positions,
   customEvents,
+  economicEvents = [],
   asianSessionEnabled,
   asianSessionSettings,
   volumeProfileEnabled = false,
   sessionVolumeProfileEnabled = false,
+  keyLevelsEnabled = false,
+  marketStructureEnabled = false,
+  utcOffsetHours = -5,
+  onQuickAlertAtPrice,
+  onOpenOrderTicketAtPrice,
+  onOpenSymbolSettings,
   onAddDrawing,
   onUpdateDrawing,
   onRemoveDrawing,
   onReorderDrawing,
   onUndoDrawing,
+  onRedoDrawing,
   onSetDrawingTool,
 }) => {
   const containerRef = useRef<HTMLDivElement>(null);
@@ -436,8 +548,17 @@ export const DrawingOverlayCanvas: React.FC<DrawingOverlayCanvasProps> = ({
   const floatBarRef = useRef<HTMLDivElement>(null);
   const moreMenuRef = useRef<HTMLDivElement>(null);
   const tplMenuRef = useRef<HTMLDivElement>(null);
+  const axisMenuRef = useRef<HTMLDivElement>(null);
 
-  const { drawingTemplates } = useTerminalStore();
+  const {
+    drawingTemplates,
+    drawingFoldersBySymbol,
+    pendingOrders,
+    positionsHidden,
+    updatePosition,
+    updatePendingOrder,
+    placePendingOrder,
+  } = useTerminalStore();
 
   const [selectedDrawingId, setSelectedDrawingId] = useState<string | null>(null);
   const [objectModalId, setObjectModalId] = useState<string | null>(null);
@@ -446,6 +567,10 @@ export const DrawingOverlayCanvas: React.FC<DrawingOverlayCanvasProps> = ({
   const barDragOffset = useRef<{ dx: number; dy: number }>({ dx: 0, dy: 0 });
   const [barMoreOpen, setBarMoreOpen] = useState(false);
   const [barTplOpen, setBarTplOpen] = useState(false);
+  const [axisHover, setAxisHover] = useState<{ y: number; x: number; price: number } | null>(null);
+  const [axisMenu, setAxisMenu] = useState<{ x: number; y: number; price: number } | null>(null);
+  const [hudInfo, setHudInfo] = useState<{ x: number; y: number; text: string } | null>(null);
+  const [dotCursorPos, setDotCursorPos] = useState<{ x: number; y: number } | null>(null);
   const [contextMenu, setContextMenu] = useState<{
     x: number;
     y: number;
@@ -458,6 +583,7 @@ export const DrawingOverlayCanvas: React.FC<DrawingOverlayCanvasProps> = ({
   const [brushPoints, setBrushPoints] = useState<ChartPoint[]>([]);
   const [isBrushing, setIsBrushing] = useState(false);
   const [measureBox, setMeasureBox] = useState<{ p1: ChartPoint; p2: ChartPoint } | null>(null);
+  const [modifierBadge, setModifierBadge] = useState<string | null>(null);
   const [textModal, setTextModal] = useState<{
     x: number;
     y: number;
@@ -468,6 +594,18 @@ export const DrawingOverlayCanvas: React.FC<DrawingOverlayCanvasProps> = ({
   } | null>(null);
   const [textValue, setTextValue] = useState('');
   const dragRef = useRef<DragState | null>(null);
+  const tradeDragRef = useRef<{
+    kind: 'pos_tp' | 'pos_sl' | 'order_entry' | 'order_tp' | 'order_sl';
+    id: string;
+  } | null>(null);
+  const lastDraftPointerRef = useRef<{ x: number; y: number; shiftKey: boolean; ctrlKey: boolean } | null>(null);
+  const lastDragPointerRef = useRef<{ x: number; y: number } | null>(null);
+  const quickMeasureRef = useRef<{
+    p1: ChartPoint;
+    startX: number;
+    startY: number;
+    isDragging: boolean;
+  } | null>(null);
 
   useEffect(() => {
     setBarMoreOpen(false);
@@ -475,7 +613,7 @@ export const DrawingOverlayCanvas: React.FC<DrawingOverlayCanvasProps> = ({
   }, [selectedDrawingId]);
 
   useEffect(() => {
-    if (!barMoreOpen && !barTplOpen) return;
+    if (!barMoreOpen && !barTplOpen && !axisMenu) return;
     const onDown = (e: PointerEvent) => {
       const t = e.target as Node;
       if (barMoreOpen && moreMenuRef.current && !moreMenuRef.current.contains(t)) {
@@ -484,10 +622,13 @@ export const DrawingOverlayCanvas: React.FC<DrawingOverlayCanvasProps> = ({
       if (barTplOpen && tplMenuRef.current && !tplMenuRef.current.contains(t)) {
         setBarTplOpen(false);
       }
+      if (axisMenu && axisMenuRef.current && !axisMenuRef.current.contains(t)) {
+        setAxisMenu(null);
+      }
     };
     document.addEventListener('pointerdown', onDown);
     return () => document.removeEventListener('pointerdown', onDown);
-  }, [barMoreOpen, barTplOpen]);
+  }, [barMoreOpen, barTplOpen, axisMenu]);
 
   useEffect(() => {
     if (!draggingBar) return;
@@ -512,8 +653,45 @@ export const DrawingOverlayCanvas: React.FC<DrawingOverlayCanvasProps> = ({
     };
   }, [draggingBar]);
 
+  const symbolFolders = useMemo(
+    () => drawingFoldersBySymbol[symbolId] ?? [],
+    [drawingFoldersBySymbol, symbolId]
+  );
+
+  const isFolderHidden = useCallback(
+    (d: ChartDrawing) =>
+      Boolean(d.folderId && symbolFolders.some((f) => f.id === d.folderId && f.hidden)),
+    [symbolFolders]
+  );
+
+  const isDrawingLocked = useCallback(
+    (d: ChartDrawing) =>
+      Boolean(
+        drawingsLocked ||
+          d.locked ||
+          (d.folderId && symbolFolders.some((f) => f.id === d.folderId && f.locked))
+      ),
+    [drawingsLocked, symbolFolders]
+  );
+
+  const symbolWorkingOrders = useMemo(
+    () => pendingOrders.filter((o) => o.symbolId === symbolId && o.status === 'working'),
+    [pendingOrders, symbolId]
+  );
+
+  const keyLevelsData = useMemo(() => {
+    if (!keyLevelsEnabled) return { levels: [], killzones: [] };
+    return computeKeyLevelsAndKillzones(candles, utcOffsetHours);
+  }, [keyLevelsEnabled, candles, utcOffsetHours]);
+
+  const marketStructureData = useMemo(() => {
+    if (!marketStructureEnabled) return { swings: [], breaks: [], fvgs: [] };
+    return computeMarketStructure(candles, 4);
+  }, [marketStructureEnabled, candles]);
+
   const visibleDrawings = useMemo(() => {
     return drawings.filter((d) => {
+      if (isFolderHidden(d)) return false;
       if (!d.visibleIntervals || d.visibleIntervals === 'all') return true;
       if (d.visibleIntervals === 'current') {
         return !d.createdInterval || d.createdInterval === timeframe;
@@ -523,7 +701,7 @@ export const DrawingOverlayCanvas: React.FC<DrawingOverlayCanvasProps> = ({
       }
       return true;
     });
-  }, [drawings, timeframe]);
+  }, [drawings, timeframe, isFolderHidden]);
 
   const selectedDrawing = useMemo(
     () => drawings.find((d) => d.id === selectedDrawingId) ?? null,
@@ -558,6 +736,9 @@ export const DrawingOverlayCanvas: React.FC<DrawingOverlayCanvasProps> = ({
     setIsBrushing(false);
     setCursorPoint(null);
     setEmojiMenu(null);
+    setModifierBadge(null);
+    lastDraftPointerRef.current = null;
+    quickMeasureRef.current = null;
     if (drawingTool !== 'measure') setMeasureBox(null);
     if (!isSelectionTool(drawingTool)) {
       setSelectedDrawingId(null);
@@ -577,6 +758,9 @@ export const DrawingOverlayCanvas: React.FC<DrawingOverlayCanvasProps> = ({
         setBrushPoints([]);
         setIsBrushing(false);
         setMeasureBox(null);
+        setModifierBadge(null);
+        quickMeasureRef.current = null;
+        lastDraftPointerRef.current = null;
         setTextModal(null);
         setEmojiMenu(null);
         setEditingTextId(null);
@@ -590,7 +774,17 @@ export const DrawingOverlayCanvas: React.FC<DrawingOverlayCanvasProps> = ({
 
       if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 'z') {
         e.preventDefault();
-        onUndoDrawing();
+        if (e.shiftKey) {
+          onRedoDrawing?.();
+        } else {
+          onUndoDrawing();
+        }
+        return;
+      }
+
+      if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 'y') {
+        e.preventDefault();
+        onRedoDrawing?.();
         return;
       }
 
@@ -610,7 +804,7 @@ export const DrawingOverlayCanvas: React.FC<DrawingOverlayCanvasProps> = ({
         const createdId = `${drawingTool}-${Date.now()}`;
         onAddDrawing({
           id: createdId,
-          type: drawingTool as 'path' | 'headshoulders' | 'elliott_impulse' | 'elliott_corr',
+          type: drawingTool as any,
           points: draftPoints,
           color: drawingTool === 'path' ? '#3b82f6' : '#f59e0b',
           lineWidth: 1.5,
@@ -633,6 +827,7 @@ export const DrawingOverlayCanvas: React.FC<DrawingOverlayCanvasProps> = ({
     onAddDrawing,
     onRemoveDrawing,
     onUndoDrawing,
+    onRedoDrawing,
     onSetDrawingTool,
     finishPlacement,
   ]);
@@ -703,7 +898,12 @@ export const DrawingOverlayCanvas: React.FC<DrawingOverlayCanvasProps> = ({
   );
 
   const xyToPoint = useCallback(
-    (x: number, y: number, allowMagnet = true): ChartPoint | null => {
+    (
+      x: number,
+      y: number,
+      allowMagnet = true,
+      ctrlKey = false
+    ): ChartPoint | null => {
       if (!chart || !series || candles.length === 0) return null;
       const logicalRaw = chart.timeScale().coordinateToLogical(x);
       const rawPrice = series.coordinateToPrice(y);
@@ -711,7 +911,14 @@ export const DrawingOverlayCanvas: React.FC<DrawingOverlayCanvasProps> = ({
       let priceNum = Number(rawPrice);
       const logNum = Number(logicalRaw);
 
-      if (allowMagnet && chartSettings.magnetMode !== 'off') {
+      // TradingView parity: Ctrl/Cmd temporarily inverts magnet mode while held
+      const effectiveMagnet = ctrlKey
+        ? chartSettings.magnetMode === 'off'
+          ? 'strong'
+          : 'off'
+        : chartSettings.magnetMode;
+
+      if (allowMagnet && effectiveMagnet !== 'off') {
         const idx = Math.round(logNum);
         let time: number;
         if (idx >= 0 && idx < candles.length) {
@@ -730,7 +937,7 @@ export const DrawingOverlayCanvas: React.FC<DrawingOverlayCanvasProps> = ({
               }
             }
           }
-          if (chartSettings.magnetMode === 'strong' || bestDist <= 22) {
+          if (effectiveMagnet === 'strong' || bestDist <= 22) {
             priceNum = best;
           }
         } else {
@@ -744,6 +951,61 @@ export const DrawingOverlayCanvas: React.FC<DrawingOverlayCanvasProps> = ({
       return { time: continuousTime, price: priceNum };
     },
     [chart, series, candles, chartSettings.magnetMode, logicalToTime]
+  );
+
+  const constrainWithShift = useCallback(
+    (
+      x: number,
+      y: number,
+      anchorPt: ChartPoint,
+      mode: 'line' | 'square',
+      ctrlKey: boolean
+    ): { pt: ChartPoint; label: string } | null => {
+      const rawPt = xyToPoint(x, y, mode === 'square', ctrlKey);
+      if (!rawPt) return null;
+      const ax = timeToX(anchorPt.time);
+      const ay = priceToY(anchorPt.price);
+      if (ax === null || ay === null) return { pt: rawPt, label: 'Shift Lock' };
+
+      const dx = x - ax;
+      const dy = y - ay;
+
+      if (mode === 'square') {
+        const side = Math.max(Math.abs(dx), Math.abs(dy));
+        const sx = ax + (dx >= 0 ? side : -side);
+        const sy = ay + (dy >= 0 ? side : -side);
+        const sqPt = xyToPoint(sx, sy, false, false);
+        return { pt: sqPt ?? rawPt, label: '1:1 Aspect' };
+      }
+
+      const angle = Math.atan2(dy, dx);
+      const octant = Math.round(angle / (Math.PI / 4));
+      const normOct = ((octant % 8) + 8) % 8;
+
+      if (normOct === 0 || normOct === 4) {
+        return {
+          pt: { time: rawPt.time, price: anchorPt.price },
+          label: '0° Horizontal',
+        };
+      }
+      if (normOct === 2 || normOct === 6) {
+        return {
+          pt: { time: anchorPt.time, price: rawPt.price },
+          label: '90° Vertical',
+        };
+      }
+
+      const snappedAngle = octant * (Math.PI / 4);
+      const dist = Math.hypot(dx, dy);
+      const sx = ax + dist * Math.cos(snappedAngle);
+      const sy = ay + dist * Math.sin(snappedAngle);
+      const diagPt = xyToPoint(sx, sy, false, false);
+      return {
+        pt: diagPt ?? rawPt,
+        label: '45° Diagonal',
+      };
+    },
+    [xyToPoint, timeToX, priceToY]
   );
 
   const countBarsBetween = useCallback(
@@ -782,7 +1044,6 @@ export const DrawingOverlayCanvas: React.FC<DrawingOverlayCanvasProps> = ({
         });
       } else if (
         d.type === 'rect' ||
-        d.type === 'rect90' ||
         d.type === 'range' ||
         d.type === 'pricerange' ||
         d.type === 'daterange' ||
@@ -790,6 +1051,25 @@ export const DrawingOverlayCanvas: React.FC<DrawingOverlayCanvasProps> = ({
         d.type === 'gannbox' ||
         d.type === 'gannsquare'
       ) {
+        const x1 = timeToX(d.p1.time);
+        const y1 = priceToY(d.p1.price);
+        const x2 = timeToX(d.p2.time);
+        const y2 = priceToY(d.p2.price);
+        if (x1 !== null && y1 !== null && x2 !== null && y2 !== null) {
+          const mx = (x1 + x2) / 2;
+          const my = (y1 + y2) / 2;
+          handles.push(
+            { key: 'p1', x: x1, y: y1 },
+            { key: 'p2', x: x2, y: y2 },
+            { key: 'c12', x: x1, y: y2 },
+            { key: 'c21', x: x2, y: y1 },
+            { key: 'tm', x: mx, y: y1 },
+            { key: 'bm', x: mx, y: y2 },
+            { key: 'lm', x: x1, y: my },
+            { key: 'rm', x: x2, y: my }
+          );
+        }
+      } else if (d.type === 'anchored_vp') {
         const x1 = timeToX(d.p1.time);
         const y1 = priceToY(d.p1.price);
         const x2 = timeToX(d.p2.time);
@@ -813,10 +1093,11 @@ export const DrawingOverlayCanvas: React.FC<DrawingOverlayCanvasProps> = ({
         if (x1 !== null && ySl !== null) handles.push({ key: 'sl', x: x1, y: ySl });
         if (x2 !== null && yE !== null) handles.push({ key: 'end', x: x2, y: yE });
       } else if ('p3' in d) {
+        const p3pt = d.p3 ?? d.p2;
         for (const [key, pt] of [
           ['p1', d.p1],
           ['p2', d.p2],
-          ['p3', d.p3],
+          ['p3', p3pt],
         ] as const) {
           const x = timeToX(pt.time);
           const y = priceToY(pt.price);
@@ -873,7 +1154,7 @@ export const DrawingOverlayCanvas: React.FC<DrawingOverlayCanvasProps> = ({
             px !== null &&
             py !== null &&
             (Math.hypot(x - px, y - py) < 42 ||
-              (x >= px - 8 && x <= px + 140 && Math.abs(y - py) < 20))
+              (x >= px - 8 && x <= px + 140 && Math.abs(y - py) < 24))
           ) {
             return d.id;
           }
@@ -927,16 +1208,29 @@ export const DrawingOverlayCanvas: React.FC<DrawingOverlayCanvasProps> = ({
             }
           }
         } else if ('p3' in d) {
+          const p3pt = d.p3 ?? d.p2;
           const x1 = timeToX(d.p1.time);
           const y1 = priceToY(d.p1.price);
           const x2 = timeToX(d.p2.time);
           const y2 = priceToY(d.p2.price);
-          const x3 = timeToX(d.p3.time);
-          const y3 = priceToY(d.p3.price);
+          const x3 = timeToX(p3pt.time);
+          const y3 = priceToY(p3pt.price);
           if (x1 !== null && y1 !== null && x2 !== null && y2 !== null && x3 !== null && y3 !== null) {
             if (distToSegment(x, y, x1, y1, x2, y2) < 14) return d.id;
             if (distToSegment(x, y, x2, y2, x3, y3) < 14) return d.id;
-            if (d.type === 'triangle') {
+            if (d.type === 'rect90') {
+              const [c1, c2, c3, c4] = rect90Corners(x1, y1, x2, y2, x3, y3);
+              if (
+                distToSegment(x, y, c1.x, c1.y, c2.x, c2.y) < 12 ||
+                distToSegment(x, y, c2.x, c2.y, c3.x, c3.y) < 12 ||
+                distToSegment(x, y, c3.x, c3.y, c4.x, c4.y) < 12 ||
+                distToSegment(x, y, c4.x, c4.y, c1.x, c1.y) < 12 ||
+                pointInTriangle(x, y, c1.x, c1.y, c2.x, c2.y, c3.x, c3.y) ||
+                pointInTriangle(x, y, c1.x, c1.y, c3.x, c3.y, c4.x, c4.y)
+              ) {
+                return d.id;
+              }
+            } else if (d.type === 'triangle') {
               if (
                 distToSegment(x, y, x3, y3, x1, y1) < 14 ||
                 pointInTriangle(x, y, x1, y1, x2, y2, x3, y3)
@@ -974,7 +1268,6 @@ export const DrawingOverlayCanvas: React.FC<DrawingOverlayCanvasProps> = ({
           if (x1 !== null && y1 !== null && x2 !== null && y2 !== null) {
             if (
               d.type === 'rect' ||
-              d.type === 'rect90' ||
               d.type === 'range' ||
               d.type === 'pricerange' ||
               d.type === 'daterange' ||
@@ -982,7 +1275,8 @@ export const DrawingOverlayCanvas: React.FC<DrawingOverlayCanvasProps> = ({
               d.type === 'ellipse' ||
               d.type === 'gannbox' ||
               d.type === 'gannsquare' ||
-              d.type === 'cycleband'
+              d.type === 'cycleband' ||
+              d.type === 'anchored_vp'
             ) {
               if (
                 x >= Math.min(x1, x2) - 8 &&
@@ -1016,8 +1310,27 @@ export const DrawingOverlayCanvas: React.FC<DrawingOverlayCanvasProps> = ({
 
   const drawSessionBreaks = useCallback(
     (ctx: CanvasRenderingContext2D, plotLeft: number, plotRight: number, h: number) => {
-      if (!chartSettings.showSessionBreaks || candles.length < 2) return;
+      if (candles.length < 2) return;
       ctx.save();
+      if (chartSettings.showExtendedHours) {
+        const tzShift = (utcOffsetHours ?? -5) * 3600;
+        ctx.fillStyle = 'rgba(41, 98, 255, 0.045)';
+        for (let i = 0; i < candles.length; i++) {
+          const secOfDay = ((candles[i].time + tzShift) % 86400 + 86400) % 86400;
+          const isExt = secOfDay < 9.5 * 3600 || secOfDay >= 16 * 3600;
+          if (!isExt) continue;
+          const x = timeToX(candles[i].time);
+          const xNext = i + 1 < candles.length ? timeToX(candles[i + 1].time) : null;
+          if (x !== null && x >= plotLeft && x <= plotRight) {
+            const bw = xNext !== null ? Math.max(2, Math.abs(xNext - x)) : 6;
+            ctx.fillRect(x - bw / 2, 0, bw, h);
+          }
+        }
+      }
+      if (!chartSettings.showSessionBreaks) {
+        ctx.restore();
+        return;
+      }
       ctx.strokeStyle = hexToRgba(
         chartSettings.sessionBreakColor || '#828ea6',
         (chartSettings.sessionBreakOpacity ?? 25) / 100
@@ -1041,11 +1354,13 @@ export const DrawingOverlayCanvas: React.FC<DrawingOverlayCanvasProps> = ({
       ctx.restore();
     },
     [
+      chartSettings.showExtendedHours,
       chartSettings.showSessionBreaks,
       chartSettings.sessionBreakColor,
       chartSettings.sessionBreakOpacity,
       chartSettings.sessionBreakWidth,
       chartSettings.sessionBreakStyle,
+      utcOffsetHours,
       candles,
       timeToX,
     ]
@@ -1077,9 +1392,10 @@ export const DrawingOverlayCanvas: React.FC<DrawingOverlayCanvasProps> = ({
         }
       }
 
-      // 2. Paper Positions & Brackets
-      if (chartSettings.showPositionsOnChart) {
+      // 2. Paper Positions & Draggable Brackets
+      if (chartSettings.showPositionsOnChart && !positionsHidden) {
         const lastPrice = candles[candles.length - 1]?.close ?? 0;
+        const prec = candles.length > 0 ? precisionFor(lastPrice) : 2;
         for (const pos of positions) {
           if (pos.symbolId !== symbolId) continue;
           const y = priceToY(pos.entryPrice);
@@ -1112,26 +1428,64 @@ export const DrawingOverlayCanvas: React.FC<DrawingOverlayCanvasProps> = ({
           ctx.fillText(lbl, plotLeft + 16, y - 6);
 
           if (chartSettings.showBrackets) {
-            if (pos.tpPrice) {
+            const riskDist =
+              pos.slPrice !== undefined ? Math.abs(pos.entryPrice - pos.slPrice) : 0;
+
+            if (pos.tpPrice !== undefined) {
               const yTp = priceToY(pos.tpPrice);
               if (yTp !== null) {
                 ctx.strokeStyle = chartSettings.upColor;
-                ctx.setLineDash([3, 3]);
+                ctx.lineWidth = 1.2;
+                ctx.setLineDash([4, 3]);
                 ctx.beginPath();
                 ctx.moveTo(plotLeft, yTp);
                 ctx.lineTo(plotRight, yTp);
                 ctx.stroke();
+                ctx.setLineDash([]);
+                const tpDiff =
+                  pos.side === 'long'
+                    ? pos.tpPrice - pos.entryPrice
+                    : pos.entryPrice - pos.tpPrice;
+                const tpR = riskDist > 0 ? ` · ${(tpDiff / riskDist).toFixed(1)}R` : '';
+                const tpLbl = `TP ${pos.tpPrice.toFixed(prec)} (${tpDiff >= 0 ? '+' : ''}$${(
+                  tpDiff * pos.size
+                ).toFixed(2)}${tpR})`;
+                const tw = ctx.measureText(tpLbl).width + 14;
+                const bx = Math.max(plotLeft + 10, plotRight - tw - 14);
+                ctx.fillStyle = chartSettings.upColor;
+                ctx.beginPath();
+                ctx.roundRect(bx, yTp - 17, tw, 15, 3);
+                ctx.fill();
+                ctx.fillStyle = '#ffffff';
+                ctx.fillText(tpLbl, bx + 7, yTp - 6);
               }
             }
-            if (pos.slPrice) {
+            if (pos.slPrice !== undefined) {
               const ySl = priceToY(pos.slPrice);
               if (ySl !== null) {
                 ctx.strokeStyle = chartSettings.downColor;
-                ctx.setLineDash([3, 3]);
+                ctx.lineWidth = 1.2;
+                ctx.setLineDash([4, 3]);
                 ctx.beginPath();
                 ctx.moveTo(plotLeft, ySl);
                 ctx.lineTo(plotRight, ySl);
                 ctx.stroke();
+                ctx.setLineDash([]);
+                const slDiff =
+                  pos.side === 'long'
+                    ? pos.slPrice - pos.entryPrice
+                    : pos.entryPrice - pos.slPrice;
+                const slLbl = `SL ${pos.slPrice.toFixed(prec)} (${slDiff >= 0 ? '+' : ''}$${(
+                  slDiff * pos.size
+                ).toFixed(2)})`;
+                const tw = ctx.measureText(slLbl).width + 14;
+                const bx = Math.max(plotLeft + 10, plotRight - tw - 14);
+                ctx.fillStyle = chartSettings.downColor;
+                ctx.beginPath();
+                ctx.roundRect(bx, ySl + 2, tw, 15, 3);
+                ctx.fill();
+                ctx.fillStyle = '#ffffff';
+                ctx.fillText(slLbl, bx + 7, ySl + 13);
               }
             }
             ctx.setLineDash([]);
@@ -1139,15 +1493,57 @@ export const DrawingOverlayCanvas: React.FC<DrawingOverlayCanvasProps> = ({
         }
       }
 
-      // 3. Bottom Event Markers (Real user-added events only — no fabricated corporate markers)
-      const eventItems: CustomChartEvent[] = customEvents.filter(
-        (e) => e.symbolId === symbolId
-      );
+      // 2b. Working Pending Orders (Limit / Stop / Stop-Limit)
+      if (chartSettings.showOrdersOnChart) {
+        const prec = candles.length > 0 ? precisionFor(candles[candles.length - 1].close) : 2;
+        for (const ord of symbolWorkingOrders) {
+          const triggerPrice = ord.limitPrice ?? ord.stopPrice ?? 0;
+          const y = priceToY(triggerPrice);
+          if (y === null || y < 0 || y > h) continue;
+          const col = ord.side === 'long' ? '#3b82f6' : '#f97316';
+          ctx.strokeStyle = col;
+          ctx.lineWidth = 1.25;
+          ctx.setLineDash([6, 4]);
+          ctx.beginPath();
+          ctx.moveTo(plotLeft, y);
+          ctx.lineTo(plotRight, y);
+          ctx.stroke();
+          ctx.setLineDash([]);
 
-      for (const ev of eventItems) {
+          const lbl = `${ord.side === 'long' ? 'BUY' : 'SELL'} ${ord.orderType.toUpperCase()} ${ord.size} @ ${triggerPrice.toFixed(prec)}`;
+          const tw = ctx.measureText(lbl).width + 14;
+          const bx = plotLeft + 12;
+          ctx.fillStyle = col;
+          ctx.beginPath();
+          ctx.roundRect(bx, y - 17, tw, 15, 3);
+          ctx.fill();
+          ctx.fillStyle = '#ffffff';
+          ctx.fillText(lbl, bx + 7, y - 6);
+        }
+      }
+
+      // 3. Bottom Event Markers (User events + Economic Calendar markers filtered by Alerts & Events settings)
+      const visibleCustom = customEvents.filter((e) => {
+        if (e.symbolId !== symbolId) return false;
+        if (e.kind === 'earnings') return chartSettings.showEarningsMarkers;
+        if (e.kind === 'split') return chartSettings.showSplitsMarkers;
+        if (e.kind === 'dividend') return chartSettings.showDividendMarkers;
+        if (e.kind === 'economic') return chartSettings.showEconomicMarkers;
+        return true;
+      });
+
+      for (const ev of visibleCustom) {
         const x = timeToX(ev.time);
         if (x === null || x < plotLeft || x > plotRight) continue;
-        const badgeCol = ev.color ?? '#3b82f6';
+        const kindColor =
+          ev.kind === 'earnings'
+            ? chartSettings.earningsColor
+            : ev.kind === 'split'
+            ? chartSettings.splitsColor
+            : ev.kind === 'dividend'
+            ? chartSettings.dividendColor
+            : chartSettings.economicColor;
+        const badgeCol = ev.color ?? kindColor ?? '#3b82f6';
         ctx.fillStyle = badgeCol;
         ctx.beginPath();
         ctx.arc(x, h - 18, 8, 0, Math.PI * 2);
@@ -1158,17 +1554,175 @@ export const DrawingOverlayCanvas: React.FC<DrawingOverlayCanvasProps> = ({
         ctx.textAlign = 'left';
       }
 
+      if (chartSettings.showEconomicMarkers && economicEvents.length > 0 && candles.length >= 2) {
+        const firstT = candles[0].time;
+        const lastT = candles[candles.length - 1].time;
+        const ecoCol = chartSettings.economicColor || '#f59e0b';
+        for (const ev of economicEvents) {
+          if (ev.impact !== 'High' && ev.impact !== 'Medium') continue;
+          const tSec = ev.dateUtcSeconds;
+          if (tSec < firstT || tSec > lastT) continue;
+          const x = timeToX(tSec);
+          if (x === null || x < plotLeft || x > plotRight) continue;
+          ctx.fillStyle = hexToRgba(ecoCol, ev.impact === 'High' ? 0.92 : 0.65);
+          ctx.beginPath();
+          ctx.arc(x, h - 18, 7, 0, Math.PI * 2);
+          ctx.fill();
+          ctx.fillStyle = '#0b0e14';
+          ctx.font = '700 9.5px "JetBrains Mono", monospace';
+          ctx.textAlign = 'center';
+          ctx.fillText(ev.country.slice(0, 1).toUpperCase(), x, h - 14.5);
+          ctx.textAlign = 'left';
+        }
+      }
+
       ctx.restore();
     },
     [
       alerts,
       positions,
+      positionsHidden,
+      symbolWorkingOrders,
       customEvents,
+      economicEvents,
       symbolId,
       candles,
       chartSettings,
       priceToY,
       timeToX,
+    ]
+  );
+
+  const drawKeyLevelsAndStructure = useCallback(
+    (
+      ctx: CanvasRenderingContext2D,
+      plotLeft: number,
+      plotRight: number,
+      h: number,
+      placed: LabelBox[]
+    ) => {
+      if (!keyLevelsEnabled && !marketStructureEnabled) return;
+      ctx.save();
+      const prec = candles.length > 0 ? precisionFor(candles[candles.length - 1].close) : 2;
+      ctx.font = "600 10px 'JetBrains Mono', monospace";
+
+      if (keyLevelsEnabled) {
+        // Killzone shaded bands
+        for (const kz of keyLevelsData.killzones) {
+          const x1 = timeToX(kz.startTime);
+          const x2 = timeToX(kz.endTime);
+          if (x1 === null || x2 === null) continue;
+          const left = Math.max(plotLeft, Math.min(x1, x2));
+          const right = Math.min(plotRight, Math.max(x1, x2));
+          if (right <= left) continue;
+          ctx.fillStyle = hexToRgba(kz.color, 0.06);
+          ctx.fillRect(left, 0, right - left, h);
+          ctx.fillStyle = hexToRgba(kz.color, 0.78);
+          ctx.fillText(kz.label, left + 4, h - 10);
+        }
+
+        // Key Levels (PDH/PDL/DO/PWH/PWL/WO/MO)
+        for (const lvl of keyLevelsData.levels) {
+          const y = priceToY(lvl.price);
+          if (y === null || y < 6 || y > h - 6) continue;
+          const sx = timeToX(lvl.startTime);
+          const xStart = sx !== null ? Math.max(plotLeft, sx) : plotLeft;
+          if (xStart >= plotRight) continue;
+          ctx.strokeStyle = hexToRgba(lvl.color, 0.72);
+          ctx.lineWidth = 1.1;
+          ctx.setLineDash(lvl.dashed ? [5, 4] : []);
+          ctx.beginPath();
+          ctx.moveTo(xStart, y);
+          ctx.lineTo(plotRight, y);
+          ctx.stroke();
+          ctx.setLineDash([]);
+
+          const text = `${lvl.label} ${lvl.price.toFixed(prec)}`;
+          const tw = ctx.measureText(text).width + 6;
+          const pos = resolveLabelPos(
+            plotRight - tw - 8,
+            y - 14,
+            tw,
+            13,
+            plotLeft,
+            plotRight,
+            h,
+            placed
+          );
+          ctx.fillStyle = lvl.color;
+          ctx.fillText(text, pos.x + 3, pos.y + 10);
+        }
+      }
+
+      if (marketStructureEnabled) {
+        // Fair Value Gaps (unmitigated imbalance boxes)
+        for (const fvg of marketStructureData.fvgs) {
+          const x1 = timeToX(fvg.startTime);
+          const yTop = priceToY(fvg.top);
+          const yBot = priceToY(fvg.bottom);
+          if (x1 === null || yTop === null || yBot === null) continue;
+          const left = Math.max(plotLeft, x1);
+          const width = Math.max(12, plotRight - left);
+          const top = Math.min(yTop, yBot);
+          const boxH = Math.max(2, Math.abs(yBot - yTop));
+          const col = fvg.direction === 'bull' ? chartSettings.upColor : chartSettings.downColor;
+          ctx.fillStyle = hexToRgba(col, 0.12);
+          ctx.fillRect(left, top, width, boxH);
+          ctx.strokeStyle = hexToRgba(col, 0.35);
+          ctx.lineWidth = 0.8;
+          ctx.setLineDash([]);
+          ctx.strokeRect(left, top, width, boxH);
+          ctx.fillStyle = hexToRgba(col, 0.85);
+          ctx.fillText('FVG', left + 4, top + Math.min(11, boxH - 2));
+        }
+
+        // BOS / CHoCH horizontal break lines
+        for (const br of marketStructureData.breaks) {
+          const x1 = timeToX(br.startTime);
+          const x2 = timeToX(br.endTime);
+          const y = priceToY(br.price);
+          if (x1 === null || x2 === null || y === null) continue;
+          const col = br.direction === 'bull' ? chartSettings.upColor : chartSettings.downColor;
+          ctx.strokeStyle = col;
+          ctx.lineWidth = 1.1;
+          ctx.setLineDash(br.kind === 'CHoCH' ? [3, 3] : [6, 3]);
+          ctx.beginPath();
+          ctx.moveTo(x1, y);
+          ctx.lineTo(x2, y);
+          ctx.stroke();
+          ctx.setLineDash([]);
+          const mx = (x1 + x2) * 0.5;
+          ctx.fillStyle = col;
+          ctx.textAlign = 'center';
+          ctx.fillText(br.kind, mx, br.direction === 'bull' ? y - 4 : y + 11);
+          ctx.textAlign = 'left';
+        }
+
+        // Swing labels (HH/HL/LH/LL)
+        for (const sw of marketStructureData.swings) {
+          const x = timeToX(sw.time);
+          const y = priceToY(sw.price);
+          if (x === null || y === null || x < plotLeft || x > plotRight) continue;
+          const isHigh = sw.kind === 'HH' || sw.kind === 'LH' || sw.kind === 'SH';
+          ctx.fillStyle = isHigh ? chartSettings.downColor : chartSettings.upColor;
+          ctx.textAlign = 'center';
+          ctx.fillText(sw.kind, x, isHigh ? y - 6 : y + 12);
+          ctx.textAlign = 'left';
+        }
+      }
+
+      ctx.restore();
+    },
+    [
+      keyLevelsEnabled,
+      marketStructureEnabled,
+      keyLevelsData,
+      marketStructureData,
+      candles,
+      chartSettings.upColor,
+      chartSettings.downColor,
+      timeToX,
+      priceToY,
     ]
   );
 
@@ -1475,31 +2029,64 @@ export const DrawingOverlayCanvas: React.FC<DrawingOverlayCanvasProps> = ({
       const fillAlpha = ((d.fillVisible === false ? 0 : d.fillOpacity ?? 15) / 100);
 
       const drawBadge = (x: number, y: number, text: string, bg: string, fg = '#fff') => {
-        if (d.showPriceLabels === false && !text.includes('LONG') && !text.includes('SHORT')) {
-          // still show text badges
-        }
         const padX = 6;
         const tw = ctx.measureText(text).width;
         const boxW = tw + padX * 2;
         const boxH = fSize + 7;
-        const pos = resolveLabelPos(
-          x,
-          y - 14,
-          boxW,
-          boxH,
-          plotLeft,
-          plotRight,
-          h,
-          placed
-        );
+        const pos =
+          chartSettings.noOverlappingLabels === false
+            ? {
+                x: Math.max(plotLeft + 6, Math.min(Math.max(plotLeft + 6, plotRight - boxW - 8), x)),
+                y: Math.max(6, Math.min(h - boxH - 6, y - 14)),
+              }
+            : resolveLabelPos(
+                x,
+                y - 14,
+                boxW,
+                boxH,
+                plotLeft,
+                plotRight,
+                h,
+                placed
+              );
         if (d.labelBgVisible !== false) {
-          ctx.fillStyle = d.labelBgColor ?? bg;
+          const bgAlpha = Math.max(0.05, Math.min(1, (d.labelBgOpacity ?? 85) / 100));
+          ctx.fillStyle = hexToRgba(d.labelBgColor ?? bg, bgAlpha);
           ctx.beginPath();
           ctx.roundRect(pos.x, pos.y, boxW, boxH, 3);
           ctx.fill();
         }
         ctx.fillStyle = d.textColor ?? fg;
         ctx.fillText(text, pos.x + padX, pos.y + fSize + 2);
+      };
+
+      const drawBoxText = (
+        text: string | undefined,
+        bx: number,
+        by: number,
+        bw: number,
+        bh: number
+      ) => {
+        if (!text) return;
+        const alignH = d.alignH ?? 'center';
+        const alignV = d.alignV ?? 'middle';
+        const tx =
+          alignH === 'left'
+            ? bx + 8
+            : alignH === 'right'
+            ? bx + bw - 8
+            : bx + bw / 2;
+        const ty =
+          alignV === 'top'
+            ? by + fSize + 6
+            : alignV === 'bottom'
+            ? by + bh - 6
+            : by + bh / 2 + fSize * 0.35;
+        ctx.save();
+        ctx.textAlign = alignH;
+        ctx.fillStyle = d.textColor ?? '#ffffff';
+        ctx.fillText(text, tx, ty);
+        ctx.restore();
       };
 
       if (d.type === 'hline') {
@@ -1517,6 +2104,8 @@ export const DrawingOverlayCanvas: React.FC<DrawingOverlayCanvasProps> = ({
         ctx.setLineDash([]);
         if (d.showPriceLabels !== false) {
           drawBadge(w - 92, y + 6, d.label ? `${d.label} ${d.p1.price.toFixed(prec)}` : d.p1.price.toFixed(prec), d.color);
+        } else if (d.label) {
+          drawBadge(plotLeft + 16, y - 4, d.label, d.color);
         }
       } else if (d.type === 'hray') {
         const x = timeToX(d.p1.time);
@@ -1549,6 +2138,7 @@ export const DrawingOverlayCanvas: React.FC<DrawingOverlayCanvasProps> = ({
         ctx.moveTo(x, 0);
         ctx.lineTo(x, h);
         ctx.stroke();
+        if (d.label) drawBadge(x + 6, 28, d.label, d.color);
       } else if (d.type === 'crossline') {
         const x = timeToX(d.p1.time);
         const y = priceToY(d.p1.price);
@@ -1568,7 +2158,7 @@ export const DrawingOverlayCanvas: React.FC<DrawingOverlayCanvasProps> = ({
         if (d.showPriceLabels !== false) {
           drawBadge(w - 92, y + 6, d.p1.price.toFixed(prec), d.color);
         }
-      } else if (d.type === 'pricelabel' || d.type === 'pricenote') {
+      } else if (d.type === 'pricelabel') {
         const x = timeToX(d.p1.time);
         const y = priceToY(d.p1.price);
         if (x === null || y === null) {
@@ -1579,11 +2169,30 @@ export const DrawingOverlayCanvas: React.FC<DrawingOverlayCanvasProps> = ({
         ctx.beginPath();
         ctx.arc(x, y, 3.5, 0, Math.PI * 2);
         ctx.fill();
-        const txt =
-          d.type === 'pricenote' && d.label
-            ? `${d.label}: ${d.p1.price.toFixed(prec)}`
-            : d.p1.price.toFixed(prec);
+        const txt = d.label ? `${d.label} ${d.p1.price.toFixed(prec)}` : d.p1.price.toFixed(prec);
         drawBadge(x + 10, y - 4, txt, d.color);
+      } else if (d.type === 'pricenote') {
+        const x = timeToX(d.p1.time);
+        const y = priceToY(d.p1.price);
+        if (x === null || y === null) {
+          ctx.restore();
+          return;
+        }
+        const nx = x + 22;
+        const ny = y - 22;
+        ctx.strokeStyle = d.color;
+        ctx.lineWidth = Math.max(1.2, d.lineWidth ?? 1.5);
+        ctx.setLineDash([]);
+        ctx.beginPath();
+        ctx.moveTo(x, y);
+        ctx.lineTo(nx, ny);
+        ctx.stroke();
+        ctx.fillStyle = d.color;
+        ctx.beginPath();
+        ctx.arc(x, y, 4, 0, Math.PI * 2);
+        ctx.fill();
+        const txt = d.label ? `${d.label} (${d.p1.price.toFixed(prec)})` : d.p1.price.toFixed(prec);
+        drawBadge(nx, ny + 4, txt, d.color);
       } else if (d.type === 'anchored_vwap') {
         const startIdx = candles.findIndex((c) => c.time >= d.p1.time);
         if (startIdx >= 0) {
@@ -1660,6 +2269,11 @@ export const DrawingOverlayCanvas: React.FC<DrawingOverlayCanvasProps> = ({
           d.color
         );
 
+        if (d.label) {
+          const lx = d.alignH === 'left' ? Math.min(x1, x2) + 8 : d.alignH === 'right' ? Math.max(x1, x2) - 48 : (x1 + x2) / 2 - 20;
+          drawBadge(lx, (y1 + y2) / 2 - 4, d.label, d.color);
+        }
+
         if (d.type === 'trendangle') {
           const deg = Math.round((-ang * 180) / Math.PI);
           ctx.strokeStyle = hexToRgba(d.color, 0.45);
@@ -1714,14 +2328,16 @@ export const DrawingOverlayCanvas: React.FC<DrawingOverlayCanvasProps> = ({
           const yl1 = priceToY(pStart - std);
           const yl2 = priceToY(pEnd - std);
           if (ym1 !== null && ym2 !== null && yu1 !== null && yu2 !== null && yl1 !== null && yl2 !== null) {
-            ctx.fillStyle = hexToRgba(d.fillColor ?? d.color, fillAlpha);
-            ctx.beginPath();
-            ctx.moveTo(x1, yu1);
-            ctx.lineTo(x2, yu2);
-            ctx.lineTo(x2, yl2);
-            ctx.lineTo(x1, yl1);
-            ctx.closePath();
-            ctx.fill();
+            if (d.fillVisible !== false) {
+              ctx.fillStyle = hexToRgba(d.fillColor ?? d.color, fillAlpha);
+              ctx.beginPath();
+              ctx.moveTo(x1, yu1);
+              ctx.lineTo(x2, yu2);
+              ctx.lineTo(x2, yl2);
+              ctx.lineTo(x1, yl1);
+              ctx.closePath();
+              ctx.fill();
+            }
 
             ctx.strokeStyle = d.color;
             ctx.setLineDash([4, 3]);
@@ -1768,29 +2384,100 @@ export const DrawingOverlayCanvas: React.FC<DrawingOverlayCanvasProps> = ({
             : y1 + (y3 - (y1 + ((x3 - x1) / (dx || 1)) * dy));
         const py2 = d.type === 'disjoint' ? y3 - (y2 - y1) : effY2 + (py1 - y1);
 
+        const extScale = (Math.max(w, h) * 2.5) / (Math.hypot(dx, dy) || 1);
+        const sx1 = d.extendLeft ? x1 - dx * extScale : x1;
+        const sy1 = d.extendLeft ? y1 - dy * extScale : y1;
+        const ex2 = d.extendRight ? x2 + dx * extScale : x2;
+        const ey2 = d.extendRight ? effY2 + dy * extScale : effY2;
+        const sp1 = d.extendLeft ? py1 - dy * extScale : py1;
+        const ep2 = d.extendRight ? py2 + dy * extScale : py2;
+
+        if (d.type === 'fibchannel') {
+          const ratios = [0, 0.236, 0.382, 0.5, 0.618, 0.786, 1, 1.618];
+          const off1 = py1 - y1;
+          const off2 = py2 - effY2;
+          ratios.forEach((r, idx) => {
+            const ry1 = sy1 + off1 * r;
+            const ry2 = ey2 + off2 * r;
+            if (idx > 0 && d.fillVisible !== false) {
+              const prevR = ratios[idx - 1];
+              ctx.fillStyle = hexToRgba(d.fillColor ?? d.color, Math.max(0.04, fillAlpha * 0.6));
+              ctx.beginPath();
+              ctx.moveTo(sx1, sy1 + off1 * prevR);
+              ctx.lineTo(ex2, ey2 + off2 * prevR);
+              ctx.lineTo(ex2, ry2);
+              ctx.lineTo(sx1, ry1);
+              ctx.closePath();
+              ctx.fill();
+            }
+            ctx.strokeStyle = d.color;
+            ctx.setLineDash(r === 0 || r === 1 ? getDashArray(d.lineStyle, 'solid') : [4, 3]);
+            ctx.beginPath();
+            ctx.moveTo(sx1, ry1);
+            ctx.lineTo(ex2, ry2);
+            ctx.stroke();
+            if (d.showPriceLabels !== false) {
+              ctx.fillStyle = d.textColor ?? d.color;
+              ctx.fillText(String(r), ex2 + 4, ry2 + 3);
+            }
+          });
+        } else {
+          if (d.fillVisible !== false) {
+            ctx.fillStyle = hexToRgba(d.fillColor ?? d.color, fillAlpha);
+            ctx.beginPath();
+            ctx.moveTo(sx1, sy1);
+            ctx.lineTo(ex2, ey2);
+            ctx.lineTo(ex2, ep2);
+            ctx.lineTo(sx1, sp1);
+            ctx.closePath();
+            ctx.fill();
+          }
+
+          ctx.strokeStyle = d.color;
+          ctx.setLineDash(getDashArray(d.lineStyle, 'solid'));
+          ctx.beginPath();
+          ctx.moveTo(sx1, sy1);
+          ctx.lineTo(ex2, ey2);
+          ctx.moveTo(sx1, sp1);
+          ctx.lineTo(ex2, ep2);
+          ctx.stroke();
+
+          ctx.setLineDash([4, 4]);
+          ctx.beginPath();
+          ctx.moveTo(sx1, (sy1 + sp1) / 2);
+          ctx.lineTo(ex2, (ey2 + ep2) / 2);
+          ctx.stroke();
+        }
+      } else if (d.type === 'rect90') {
+        const x1 = timeToX(d.p1.time);
+        const y1 = priceToY(d.p1.price);
+        const x2 = timeToX(d.p2.time);
+        const y2 = priceToY(d.p2.price);
+        const p3 = 'p3' in d && d.p3 ? d.p3 : d.p2;
+        const x3 = timeToX(p3.time);
+        const y3 = priceToY(p3.price);
+        if (x1 === null || y1 === null || x2 === null || y2 === null || x3 === null || y3 === null) {
+          ctx.restore();
+          return;
+        }
+        const [c1, c2, c3, c4] = rect90Corners(x1, y1, x2, y2, x3, y3);
         ctx.fillStyle = hexToRgba(d.fillColor ?? d.color, fillAlpha);
+        ctx.strokeStyle = d.borderColor ?? d.color;
+        ctx.lineWidth = d.borderWidth ?? d.lineWidth ?? 1.5;
+        ctx.setLineDash(getDashArray(d.borderStyle ?? d.lineStyle, 'solid'));
         ctx.beginPath();
-        ctx.moveTo(x1, y1);
-        ctx.lineTo(x2, effY2);
-        ctx.lineTo(x2, py2);
-        ctx.lineTo(x1, py1);
+        ctx.moveTo(c1.x, c1.y);
+        ctx.lineTo(c2.x, c2.y);
+        ctx.lineTo(c3.x, c3.y);
+        ctx.lineTo(c4.x, c4.y);
         ctx.closePath();
-        ctx.fill();
-
-        ctx.strokeStyle = d.color;
-        ctx.setLineDash(getDashArray(d.lineStyle, 'solid'));
-        ctx.beginPath();
-        ctx.moveTo(x1, y1);
-        ctx.lineTo(x2, effY2);
-        ctx.moveTo(x1, py1);
-        ctx.lineTo(x2, py2);
-        ctx.stroke();
-
-        ctx.setLineDash([4, 4]);
-        ctx.beginPath();
-        ctx.moveTo(x1, (y1 + py1) / 2);
-        ctx.lineTo(x2, (effY2 + py2) / 2);
-        ctx.stroke();
+        if (d.fillVisible !== false) ctx.fill();
+        if (d.borderVisible !== false) ctx.stroke();
+        if (d.label) {
+          const cx = (c1.x + c2.x + c3.x + c4.x) / 4;
+          const cy = (c1.y + c2.y + c3.y + c4.y) / 4;
+          drawBoxText(d.label, cx - 60, cy - 20, 120, 40);
+        }
       } else if (d.type === 'triangle') {
         const x1 = timeToX(d.p1.time);
         const y1 = priceToY(d.p1.price);
@@ -1808,6 +2495,7 @@ export const DrawingOverlayCanvas: React.FC<DrawingOverlayCanvasProps> = ({
         }
         ctx.fillStyle = hexToRgba(d.fillColor ?? d.color, fillAlpha);
         ctx.strokeStyle = d.borderColor ?? d.color;
+        ctx.lineWidth = d.borderWidth ?? d.lineWidth ?? 1.5;
         ctx.setLineDash(getDashArray(d.borderStyle ?? d.lineStyle, 'solid'));
         ctx.beginPath();
         ctx.moveTo(x1, y1);
@@ -1816,6 +2504,11 @@ export const DrawingOverlayCanvas: React.FC<DrawingOverlayCanvasProps> = ({
         ctx.closePath();
         if (d.fillVisible !== false) ctx.fill();
         if (d.borderVisible !== false) ctx.stroke();
+        if (d.label) {
+          const cx = (x1 + x2 + x3) / 3;
+          const cy = (y1 + y2 + y3) / 3;
+          drawBoxText(d.label, cx - 60, cy - 20, 120, 40);
+        }
       } else if (
         d.type === 'pitchfork' ||
         d.type === 'andrews' ||
@@ -1865,8 +2558,9 @@ export const DrawingOverlayCanvas: React.FC<DrawingOverlayCanvasProps> = ({
           return;
         }
         const leftX = d.extendLeft ? plotLeft : Math.min(x1, x2);
-        const rightX = d.extendRight ? plotRight : Math.max(x1, x2, leftX + 120);
+        const rightX = d.extendRight ? plotRight : Math.max(x1, x2);
         const diff = d.p2.price - d.p1.price;
+        const bandAlpha = Math.max(0.03, Math.min(0.65, (d.fillOpacity ?? 14) / 100));
 
         const fibColors = [
           '#787b86',
@@ -1878,7 +2572,7 @@ export const DrawingOverlayCanvas: React.FC<DrawingOverlayCanvasProps> = ({
           '#787b86',
         ];
 
-        ctx.strokeStyle = 'rgba(120, 123, 134, 0.5)';
+        ctx.strokeStyle = hexToRgba(d.color, 0.55);
         ctx.setLineDash([3, 3]);
         ctx.beginPath();
         ctx.moveTo(x1, y1);
@@ -1890,12 +2584,12 @@ export const DrawingOverlayCanvas: React.FC<DrawingOverlayCanvasProps> = ({
           const price = d.p2.price - diff * lvl;
           const ly = priceToY(price);
           if (ly === null) return;
-          const col = fibColors[idx % fibColors.length];
+          const col = d.color !== '#787b86' && d.color !== '#2962ff' ? d.color : fibColors[idx % fibColors.length];
           if (idx > 0 && d.fillVisible !== false) {
             const prevPrice = d.p2.price - diff * FIB_LEVELS[idx - 1];
             const prevY = priceToY(prevPrice);
             if (prevY !== null) {
-              ctx.fillStyle = `${col}18`;
+              ctx.fillStyle = hexToRgba(d.fillColor ?? col, bandAlpha);
               ctx.fillRect(leftX, Math.min(ly, prevY), rightX - leftX, Math.abs(ly - prevY));
             }
           }
@@ -1905,8 +2599,16 @@ export const DrawingOverlayCanvas: React.FC<DrawingOverlayCanvasProps> = ({
           ctx.lineTo(rightX, ly);
           ctx.stroke();
           if (d.showPriceLabels !== false) {
-            ctx.fillStyle = col;
-            ctx.fillText(`${lvl.toFixed(3)} (${price.toFixed(prec)})`, leftX + 4, ly - 3);
+            const labelTxt = `${lvl.toFixed(3)} (${price.toFixed(prec)})`;
+            ctx.fillStyle = d.textColor ?? col;
+            const tw = ctx.measureText(labelTxt).width;
+            const lx =
+              d.alignH === 'right'
+                ? Math.max(leftX + 4, rightX - tw - 4)
+                : d.alignH === 'center'
+                ? (leftX + rightX) / 2 - tw / 2
+                : leftX + 4;
+            ctx.fillText(labelTxt, lx, ly - 3);
           }
         });
       } else if (d.type === 'fibext') {
@@ -1924,7 +2626,7 @@ export const DrawingOverlayCanvas: React.FC<DrawingOverlayCanvasProps> = ({
           ctx.restore();
           return;
         }
-        ctx.strokeStyle = 'rgba(120, 123, 134, 0.6)';
+        ctx.strokeStyle = hexToRgba(d.color, 0.55);
         ctx.setLineDash([3, 3]);
         ctx.beginPath();
         ctx.moveTo(x1, y1);
@@ -1934,19 +2636,27 @@ export const DrawingOverlayCanvas: React.FC<DrawingOverlayCanvasProps> = ({
         ctx.setLineDash(getDashArray(d.lineStyle, 'solid'));
 
         const impulse = d.p2.price - d.p1.price;
-        const leftX = x3;
-        const rightX = d.extendRight ? plotRight : Math.max(x3 + 160, w * 0.88);
-        FIB_EXT_LEVELS.forEach((lvl) => {
+        const leftX = d.extendLeft ? plotLeft : x3;
+        const rightX = d.extendRight ? plotRight : Math.max(x3 + 120, Math.max(x1, x2, x3) + 40);
+        const bandAlpha = Math.max(0.03, Math.min(0.65, (d.fillOpacity ?? 12) / 100));
+        FIB_EXT_LEVELS.forEach((lvl, idx) => {
           const price = d.p3.price + impulse * lvl;
           const ly = priceToY(price);
           if (ly === null) return;
+          if (idx > 0 && d.fillVisible !== false) {
+            const prevY = priceToY(d.p3.price + impulse * FIB_EXT_LEVELS[idx - 1]);
+            if (prevY !== null) {
+              ctx.fillStyle = hexToRgba(d.fillColor ?? d.color, bandAlpha);
+              ctx.fillRect(leftX, Math.min(ly, prevY), rightX - leftX, Math.abs(ly - prevY));
+            }
+          }
           ctx.strokeStyle = d.color;
           ctx.beginPath();
           ctx.moveTo(leftX, ly);
           ctx.lineTo(rightX, ly);
           ctx.stroke();
           if (d.showPriceLabels !== false) {
-            ctx.fillStyle = d.color;
+            ctx.fillStyle = d.textColor ?? d.color;
             ctx.fillText(`${lvl.toFixed(3)} (${price.toFixed(prec)})`, leftX + 4, ly - 3);
           }
         });
@@ -1979,14 +2689,49 @@ export const DrawingOverlayCanvas: React.FC<DrawingOverlayCanvasProps> = ({
           ctx.moveTo(lx, 0);
           ctx.lineTo(lx, h);
           ctx.stroke();
-          ctx.fillStyle = d.color;
+          ctx.fillStyle = d.textColor ?? d.color;
           ctx.fillText(String(m), lx + 3, 24);
         });
-      } else if (
-        d.type === 'fibfan' ||
-        d.type === 'fibspeed' ||
-        d.type === 'gannfan'
-      ) {
+      } else if (d.type === 'fibspeed') {
+        const x1 = timeToX(d.p1.time);
+        const y1 = priceToY(d.p1.price);
+        const x2 = timeToX(d.p2.time);
+        const y2 = priceToY(d.p2.price);
+        if (x1 === null || y1 === null || x2 === null || y2 === null) {
+          ctx.restore();
+          return;
+        }
+        ctx.strokeStyle = hexToRgba(d.color, 0.38);
+        ctx.setLineDash([3, 3]);
+        ctx.strokeRect(Math.min(x1, x2), Math.min(y1, y2), Math.abs(x2 - x1), Math.abs(y2 - y1));
+        ctx.setLineDash(getDashArray(d.lineStyle, 'solid'));
+        ctx.strokeStyle = d.color;
+        const speedRatios = [0.25, 0.382, 0.5, 0.618, 0.75, 1];
+        const dx = x2 - x1;
+        const dy = y2 - y1;
+        speedRatios.forEach((r) => {
+          // Vertical price-speed rays
+          const tx1 = x2;
+          const ty1 = y1 + dy * r;
+          const len1 = Math.hypot(tx1 - x1, ty1 - y1) || 1;
+          const s1 = (Math.max(w, h) * 1.5) / len1;
+          ctx.beginPath();
+          ctx.moveTo(x1, y1);
+          ctx.lineTo(x1 + (tx1 - x1) * s1, y1 + (ty1 - y1) * s1);
+          ctx.stroke();
+          // Horizontal time-speed rays
+          if (r < 1) {
+            const tx2 = x1 + dx * r;
+            const ty2 = y2;
+            const len2 = Math.hypot(tx2 - x1, ty2 - y1) || 1;
+            const s2 = (Math.max(w, h) * 1.5) / len2;
+            ctx.beginPath();
+            ctx.moveTo(x1, y1);
+            ctx.lineTo(x1 + (tx2 - x1) * s2, y1 + (ty2 - y1) * s2);
+            ctx.stroke();
+          }
+        });
+      } else if (d.type === 'fibfan' || d.type === 'gannfan') {
         const x1 = timeToX(d.p1.time);
         const y1 = priceToY(d.p1.price);
         const x2 = timeToX(d.p2.time);
@@ -1997,21 +2742,22 @@ export const DrawingOverlayCanvas: React.FC<DrawingOverlayCanvasProps> = ({
         }
         const ratios =
           d.type === 'gannfan'
-            ? [0.125, 0.25, 0.333, 0.5, 1, 2, 3, 4]
+            ? [0.125, 0.25, 0.333, 0.5, 1, 2, 3, 4, 8]
             : [0.236, 0.382, 0.5, 0.618, 0.786, 1];
         const dx = x2 - x1 || 1;
         const dy = y2 - y1;
         ctx.strokeStyle = d.color;
         ctx.setLineDash(getDashArray(d.lineStyle, 'solid'));
         ratios.forEach((r) => {
-          const tx = x1 + dx * 3;
-          const ty = y1 + dy * r * 3;
+          const rx = dx;
+          const ry = dy * r;
+          const sc = (Math.max(w, h) * 1.8) / (Math.hypot(rx, ry) || 1);
           ctx.beginPath();
           ctx.moveTo(x1, y1);
-          ctx.lineTo(tx, ty);
+          ctx.lineTo(x1 + rx * sc, y1 + ry * sc);
           ctx.stroke();
         });
-      } else if (d.type === 'fibarc' || d.type === 'fibspiral') {
+      } else if (d.type === 'fibarc') {
         const x1 = timeToX(d.p1.time);
         const y1 = priceToY(d.p1.price);
         const x2 = timeToX(d.p2.time);
@@ -2021,16 +2767,52 @@ export const DrawingOverlayCanvas: React.FC<DrawingOverlayCanvasProps> = ({
           return;
         }
         const radius = Math.max(12, Math.hypot(x2 - x1, y2 - y1));
+        const ang = Math.atan2(y2 - y1, x2 - x1);
+        ctx.strokeStyle = hexToRgba(d.color, 0.45);
+        ctx.setLineDash([3, 3]);
+        ctx.beginPath();
+        ctx.moveTo(x1, y1);
+        ctx.lineTo(x2, y2);
+        ctx.stroke();
+        ctx.setLineDash(getDashArray(d.lineStyle, 'solid'));
+        ctx.strokeStyle = d.color;
+        [0.382, 0.5, 0.618, 0.786, 1].forEach((r) => {
+          ctx.beginPath();
+          ctx.arc(x1, y1, radius * r, ang - Math.PI * 0.55, ang + Math.PI * 0.55);
+          ctx.stroke();
+          if (d.showPriceLabels !== false) {
+            ctx.fillStyle = d.textColor ?? d.color;
+            ctx.fillText(String(r), x1 + Math.cos(ang) * radius * r + 3, y1 + Math.sin(ang) * radius * r - 3);
+          }
+        });
+      } else if (d.type === 'fibspiral') {
+        const x1 = timeToX(d.p1.time);
+        const y1 = priceToY(d.p1.price);
+        const x2 = timeToX(d.p2.time);
+        const y2 = priceToY(d.p2.price);
+        if (x1 === null || y1 === null || x2 === null || y2 === null) {
+          ctx.restore();
+          return;
+        }
+        const dist = Math.max(12, Math.hypot(x2 - x1, y2 - y1));
+        const baseAng = Math.atan2(y2 - y1, x2 - x1);
+        const maxTheta = Math.PI * 4.5;
+        const a = dist / Math.pow(1.6180339887, (2 * maxTheta) / Math.PI);
         ctx.strokeStyle = d.color;
         ctx.setLineDash(getDashArray(d.lineStyle, 'solid'));
-        [0.382, 0.5, 0.618, 1].forEach((r) => {
-          ctx.beginPath();
-          ctx.arc(x1, y1, radius * r, 0, d.type === 'fibspiral' ? Math.PI * 1.65 : Math.PI * 2);
-          ctx.stroke();
-        });
+        ctx.beginPath();
+        const steps = 140;
+        for (let i = 0; i <= steps; i++) {
+          const theta = (i / steps) * maxTheta;
+          const r = a * Math.pow(1.6180339887, (2 * theta) / Math.PI);
+          const px = x1 + Math.cos(baseAng + theta) * r;
+          const py = y1 + Math.sin(baseAng + theta) * r;
+          if (i === 0) ctx.moveTo(px, py);
+          else ctx.lineTo(px, py);
+        }
+        ctx.stroke();
       } else if (
         d.type === 'rect' ||
-        d.type === 'rect90' ||
         d.type === 'range' ||
         d.type === 'pricerange' ||
         d.type === 'daterange' ||
@@ -2063,11 +2845,11 @@ export const DrawingOverlayCanvas: React.FC<DrawingOverlayCanvasProps> = ({
           ctx.strokeRect(rx, ry, rw, rh);
         }
 
-        if (d.type === 'gannbox' || d.type === 'gannsquare') {
-          ctx.strokeStyle = hexToRgba(d.color, 0.6);
+        if (d.type === 'gannbox') {
+          ctx.strokeStyle = hexToRgba(d.color, 0.65);
           ctx.setLineDash([2, 2]);
           ctx.beginPath();
-          [0.25, 0.5, 0.75].forEach((frac) => {
+          [0.25, 0.382, 0.5, 0.618, 0.75].forEach((frac) => {
             ctx.moveTo(rx + rw * frac, ry);
             ctx.lineTo(rx + rw * frac, ry + rh);
             ctx.moveTo(rx, ry + rh * frac);
@@ -2078,6 +2860,34 @@ export const DrawingOverlayCanvas: React.FC<DrawingOverlayCanvasProps> = ({
           ctx.moveTo(rx + rw, ry);
           ctx.lineTo(rx, ry + rh);
           ctx.stroke();
+        } else if (d.type === 'gannsquare') {
+          ctx.strokeStyle = hexToRgba(d.color, 0.68);
+          ctx.setLineDash([2, 2]);
+          ctx.beginPath();
+          for (let k = 1; k < 8; k++) {
+            const frac = k / 8;
+            ctx.moveTo(rx + rw * frac, ry);
+            ctx.lineTo(rx + rw * frac, ry + rh);
+            ctx.moveTo(rx, ry + rh * frac);
+            ctx.lineTo(rx + rw, ry + rh * frac);
+          }
+          ctx.moveTo(rx, ry);
+          ctx.lineTo(rx + rw, ry + rh);
+          ctx.moveTo(rx + rw, ry);
+          ctx.lineTo(rx, ry + rh);
+          ctx.stroke();
+          // Inscribed ellipse & concentric inner ring unique to Gann Square
+          ctx.setLineDash([]);
+          ctx.beginPath();
+          ctx.ellipse(rx + rw / 2, ry + rh / 2, rw / 2, rh / 2, 0, 0, Math.PI * 2);
+          ctx.stroke();
+          ctx.beginPath();
+          ctx.ellipse(rx + rw / 2, ry + rh / 2, rw * 0.25, rh * 0.25, 0, 0, Math.PI * 2);
+          ctx.stroke();
+        }
+
+        if (d.label) {
+          drawBoxText(d.label, rx, ry, rw, rh);
         }
 
         if (isRange && d.showStats !== false) {
@@ -2091,6 +2901,65 @@ export const DrawingOverlayCanvas: React.FC<DrawingOverlayCanvasProps> = ({
               ? `${diff >= 0 ? '+' : ''}${diff.toFixed(prec)} (${pct >= 0 ? '+' : ''}${pct.toFixed(2)}%)`
               : `${diff >= 0 ? '+' : ''}${diff.toFixed(prec)} (${pct >= 0 ? '+' : ''}${pct.toFixed(2)}%) · ${bars} bars`;
           drawBadge(rx + rw / 2 - 50, ry + rh + 20, lbl, d.color);
+        }
+      } else if (d.type === 'anchored_vp') {
+        const x1 = timeToX(d.p1.time);
+        const x2 = timeToX(d.p2.time);
+        if (x1 !== null && x2 !== null) {
+          const left = Math.min(x1, x2);
+          const width = Math.max(36, Math.abs(x2 - x1));
+          const tMin = Math.min(d.p1.time, d.p2.time);
+          const tMax = Math.max(d.p1.time, d.p2.time);
+          const slice = candles.filter((c) => c.time >= tMin && c.time <= tMax);
+          const vp = slice.length >= 2 ? computeVolumeProfile(slice, 24, 0.7) : null;
+          if (vp && vp.maxVolume > 0) {
+            const maxBarW = Math.min(width * 0.78, 130);
+            const yVah = priceToY(vp.vahPrice);
+            const yVal = priceToY(vp.valPrice);
+            const yPoc = priceToY(vp.pocPrice);
+
+            if (yVah !== null && yVal !== null && d.fillVisible !== false) {
+              ctx.fillStyle = hexToRgba(d.fillColor ?? d.color, Math.max(0.05, fillAlpha * 0.5));
+              ctx.fillRect(left, Math.min(yVah, yVal), width, Math.max(2, Math.abs(yVal - yVah)));
+            }
+
+            for (const bin of vp.bins) {
+              const yHi = priceToY(bin.priceHigh);
+              const yLo = priceToY(bin.priceLow);
+              if (yHi === null || yLo === null) continue;
+              const top = Math.min(yHi, yLo);
+              const bh = Math.max(1.5, Math.abs(yLo - yHi) - 1);
+              const barW = Math.max(2, (bin.totalVolume / vp.maxVolume) * maxBarW);
+              const bullFrac = bin.totalVolume > 0 ? bin.upVolume / bin.totalVolume : 0.5;
+              const bullW = barW * bullFrac;
+              const alpha = bin.isPoc ? 0.65 : bin.inValueArea ? 0.42 : 0.2;
+              ctx.fillStyle = hexToRgba(chartSettings.upColor, alpha);
+              ctx.fillRect(left, top, bullW, bh);
+              ctx.fillStyle = hexToRgba(chartSettings.downColor, alpha);
+              ctx.fillRect(left + bullW, top, barW - bullW, bh);
+            }
+
+            if (yPoc !== null) {
+              ctx.strokeStyle = '#f59e0b';
+              ctx.lineWidth = 1.5;
+              ctx.setLineDash([]);
+              ctx.beginPath();
+              ctx.moveTo(left, yPoc);
+              ctx.lineTo(left + width, yPoc);
+              ctx.stroke();
+              if (d.showPriceLabels !== false) {
+                drawBadge(left + width + 4, yPoc - 4, `POC ${vp.pocPrice.toFixed(prec)}`, '#f59e0b', '#0b0e14');
+              }
+            }
+          }
+          ctx.strokeStyle = hexToRgba(d.color, 0.5);
+          ctx.setLineDash([3, 3]);
+          ctx.beginPath();
+          ctx.moveTo(x1, 16);
+          ctx.lineTo(x1, h - 16);
+          ctx.moveTo(x2, 16);
+          ctx.lineTo(x2, h - 16);
+          ctx.stroke();
         }
       } else if (d.type === 'gannswing') {
         const x1 = timeToX(d.p1.time);
@@ -2122,11 +2991,15 @@ export const DrawingOverlayCanvas: React.FC<DrawingOverlayCanvasProps> = ({
         const ry = Math.max(4, Math.abs(y2 - y1) / 2);
         ctx.fillStyle = hexToRgba(d.fillColor ?? d.color, fillAlpha);
         ctx.strokeStyle = d.borderColor ?? d.color;
+        ctx.lineWidth = d.borderWidth ?? d.lineWidth ?? 1.5;
         ctx.setLineDash(getDashArray(d.borderStyle ?? d.lineStyle, 'solid'));
         ctx.beginPath();
         ctx.ellipse(cx, cy, rx, ry, 0, 0, Math.PI * 2);
         if (d.fillVisible !== false) ctx.fill();
         if (d.borderVisible !== false) ctx.stroke();
+        if (d.label) {
+          drawBoxText(d.label, cx - rx, cy - ry, rx * 2, ry * 2);
+        }
       } else if ('points' in d) {
         if (d.points.length < 2) {
           ctx.restore();
@@ -2159,20 +3032,24 @@ export const DrawingOverlayCanvas: React.FC<DrawingOverlayCanvasProps> = ({
         }
         ctx.stroke();
 
-        // Pattern wave vertex labels
-        if (
-          d.type === 'elliott_impulse' ||
-          d.type === 'elliott_corr' ||
-          d.type === 'headshoulders'
-        ) {
-          const labels =
-            d.type === 'elliott_impulse'
-              ? ['0', '1', '2', '3', '4', '5']
-              : d.type === 'elliott_corr'
-              ? ['0', 'A', 'B', 'C']
-              : ['LS', 'N1', 'H', 'N2', 'RS'];
+        // Pattern wave vertex labels across all 4 H&S and 7 Elliott variants
+        const patternLabelMap: Record<string, string[]> = {
+          elliott_impulse: ['0', '1', '2', '3', '4', '5'],
+          elliott_corr: ['0', 'A', 'B', 'C'],
+          elliott_zigzag: ['0', 'A', 'B', 'C'],
+          elliott_flat: ['0', 'A', 'B', 'C'],
+          elliott_triangle: ['0', 'A', 'B', 'C', 'D', 'E'],
+          elliott_wedge: ['0', '1', '2', '3', '4', '5'],
+          elliott_combo: ['0', 'W', 'X', 'Y', 'X2', 'Z'],
+          headshoulders: ['LS', 'N1', 'H', 'N2', 'RS'],
+          headshoulders_inv: ['iLS', 'N1', 'iH', 'N2', 'iRS'],
+          headshoulders_sloped: ['LS', 'N1', 'H', 'N2', 'RS'],
+          headshoulders_complex: ['LS1', 'LS2', 'N1', 'H', 'N2', 'RS1', 'RS2'],
+        };
+        const pLabels = patternLabelMap[d.type];
+        if (pLabels) {
           coords.forEach((c, idx) => {
-            const lbl = labels[idx] ?? String(idx);
+            const lbl = pLabels[idx] ?? String(idx);
             drawBadge(c.x - 8, c.y - 4, lbl, d.color);
           });
         }
@@ -2193,13 +3070,35 @@ export const DrawingOverlayCanvas: React.FC<DrawingOverlayCanvasProps> = ({
           const x2 = timeToX(d.p2.time);
           const y2 = priceToY(d.p2.price);
           if (x2 !== null && y2 !== null) {
+            const padX = 10;
+            const tw = Math.max(44, ctx.measureText(d.text).width);
+            const bw = tw + padX * 2;
+            const bh = fSize + 14;
+            const bx = x2 - bw / 2;
+            const by = y2 - bh / 2;
+            const bgAlpha = Math.max(0.1, Math.min(1, (d.labelBgOpacity ?? 92) / 100));
+            ctx.fillStyle = hexToRgba(d.labelBgColor ?? '#1e2534', bgAlpha);
             ctx.strokeStyle = d.color;
-            ctx.setLineDash(getDashArray(d.lineStyle, 'solid'));
+            ctx.lineWidth = d.lineWidth ?? 1.5;
+            ctx.setLineDash([]);
+            // Speech bubble with pointer triangle toward (x1, y1)
             ctx.beginPath();
-            ctx.moveTo(x1, y1);
-            ctx.lineTo(x2, y2);
+            ctx.roundRect(bx, by, bw, bh, 6);
+            ctx.fill();
             ctx.stroke();
-            drawBadge(x2, y2, d.text, '#1e2534');
+
+            const anchorX = Math.max(bx + 10, Math.min(bx + bw - 10, x2));
+            const anchorY = y1 >= y2 ? by + bh : by;
+            ctx.beginPath();
+            ctx.moveTo(anchorX - 6, anchorY);
+            ctx.lineTo(x1, y1);
+            ctx.lineTo(anchorX + 6, anchorY);
+            ctx.closePath();
+            ctx.fill();
+            ctx.stroke();
+
+            ctx.fillStyle = d.textColor ?? '#ffffff';
+            ctx.fillText(d.text, bx + padX, by + bh / 2 + fSize * 0.35);
             ctx.restore();
             return;
           }
@@ -2229,13 +3128,14 @@ export const DrawingOverlayCanvas: React.FC<DrawingOverlayCanvasProps> = ({
         ctx.fillStyle = hexToRgba(chartSettings.downColor, posAlpha);
         ctx.fillRect(rx, slTop, rw, slH);
 
-        // Crisp border & entry divider line matching TradingView
-        ctx.lineWidth = 1;
-        ctx.setLineDash([]);
-        ctx.strokeStyle = hexToRgba(chartSettings.upColor, 0.7);
-        ctx.strokeRect(rx, tpTop, rw, tpH);
-        ctx.strokeStyle = hexToRgba(chartSettings.downColor, 0.7);
-        ctx.strokeRect(rx, slTop, rw, slH);
+        if (d.borderVisible !== false) {
+          ctx.lineWidth = d.borderWidth ?? 1;
+          ctx.setLineDash([]);
+          ctx.strokeStyle = hexToRgba(chartSettings.upColor, 0.7);
+          ctx.strokeRect(rx, tpTop, rw, tpH);
+          ctx.strokeStyle = hexToRgba(chartSettings.downColor, 0.7);
+          ctx.strokeRect(rx, slTop, rw, slH);
+        }
 
         ctx.strokeStyle = '#9aa3b5';
         ctx.lineWidth = 1.25;
@@ -2251,7 +3151,6 @@ export const DrawingOverlayCanvas: React.FC<DrawingOverlayCanvasProps> = ({
           const tpPct = d.entry.price ? (reward / d.entry.price) * 100 : 0;
           const slPct = d.entry.price ? (risk / d.entry.price) * 100 : 0;
 
-          // Centered Risk/reward ratio pill along entry line (matching screen recording)
           const rrText = `Risk/reward ratio: ${rr.toFixed(2)}`;
           ctx.font = '600 11px "Plus Jakarta Sans", -apple-system, sans-serif';
           const tw = ctx.measureText(rrText).width;
@@ -2266,7 +3165,7 @@ export const DrawingOverlayCanvas: React.FC<DrawingOverlayCanvasProps> = ({
           ctx.fillStyle = '#ffffff';
           ctx.fillText(rrText, px + 8, py + 13.5);
 
-          if (isSelected) {
+          if (isSelected && d.showPriceLabels !== false) {
             drawBadge(rx + 4, yTp + (yTp < yEntry ? 16 : -6), `Target: +${tpPct.toFixed(2)}%`, chartSettings.upColor);
             drawBadge(rx + 4, ySl + (ySl > yEntry ? -6 : 16), `Stop: -${slPct.toFixed(2)}%`, chartSettings.downColor);
           }
@@ -2296,6 +3195,7 @@ export const DrawingOverlayCanvas: React.FC<DrawingOverlayCanvasProps> = ({
       countBarsBetween,
       chartSettings.upColor,
       chartSettings.downColor,
+      chartSettings.noOverlappingLabels,
       getDrawingHandles,
     ]
   );
@@ -2333,6 +3233,7 @@ export const DrawingOverlayCanvas: React.FC<DrawingOverlayCanvasProps> = ({
     ];
 
     drawSessionBreaks(ctx, plotLeft, plotRight, h);
+    drawKeyLevelsAndStructure(ctx, plotLeft, plotRight, h, placedLabels);
     drawVolumeProfiles(ctx, plotLeft, plotRight, h);
     drawAsianSessions(ctx, plotLeft, plotRight, h, placedLabels);
     drawAlertsPositionsEvents(ctx, plotLeft, plotRight, h);
@@ -2483,22 +3384,129 @@ export const DrawingOverlayCanvas: React.FC<DrawingOverlayCanvasProps> = ({
     }
 
     ctx.restore();
+
+    // TradingView-exact Blue Axis Selection Highlight Ranges & Dot Cursor
+    if (selectedDrawing && !drawingsHidden) {
+      const selPts: ChartPoint[] = [];
+      if ('points' in selectedDrawing) selPts.push(...selectedDrawing.points);
+      else if (selectedDrawing.type === 'long' || selectedDrawing.type === 'short') {
+        selPts.push(
+          selectedDrawing.entry,
+          { time: selectedDrawing.endTime, price: selectedDrawing.tpPrice },
+          { time: selectedDrawing.endTime, price: selectedDrawing.slPrice }
+        );
+      } else {
+        if ('p1' in selectedDrawing) selPts.push(selectedDrawing.p1);
+        if ('p2' in selectedDrawing && selectedDrawing.p2) selPts.push(selectedDrawing.p2);
+        if ('p3' in selectedDrawing && selectedDrawing.p3) selPts.push(selectedDrawing.p3);
+      }
+      const xs: number[] = [];
+      const ys: number[] = [];
+      const ts: number[] = [];
+      const ps: number[] = [];
+      for (const pt of selPts) {
+        const px = timeToX(pt.time);
+        const py = priceToY(pt.price);
+        if (px !== null) xs.push(px);
+        if (py !== null) ys.push(py);
+        ts.push(pt.time);
+        ps.push(pt.price);
+      }
+      if (xs.length > 0 && ys.length > 0) {
+        const minX = Math.max(plotLeft, Math.min(...xs));
+        const maxX = Math.min(plotRight, Math.max(...xs));
+        const minY = Math.max(0, Math.min(...ys));
+        const maxY = Math.min(h - 26, Math.max(...ys));
+        const minT = Math.min(...ts);
+        const maxT = Math.max(...ts);
+        const minP = Math.min(...ps);
+        const maxP = Math.max(...ps);
+        const prec = candles.length > 0 ? precisionFor(candles[candles.length - 1].close) : 2;
+        const axisW = chartSettings.scalePosition === 'right' ? Math.max(52, w - plotRight) : Math.max(52, plotLeft);
+        const axisX = chartSettings.scalePosition === 'right' ? plotRight : 0;
+
+        // Blue translucent range bar on Price Scale
+        if (maxY - minY >= 2) {
+          ctx.fillStyle = 'rgba(41, 98, 255, 0.22)';
+          ctx.fillRect(axisX, minY, axisW, maxY - minY);
+        }
+        // Price scale blue pills
+        ctx.font = '600 10px "JetBrains Mono", monospace';
+        for (const [pyVal, priceVal] of [
+          [minY, maxP],
+          [maxY, minP],
+        ] as const) {
+          if (maxY - minY < 14 && pyVal === maxY) continue;
+          const pTxt = priceVal.toFixed(prec);
+          ctx.fillStyle = '#2962ff';
+          ctx.beginPath();
+          ctx.roundRect(axisX + 2, pyVal - 8, axisW - 4, 16, 2);
+          ctx.fill();
+          ctx.fillStyle = '#ffffff';
+          ctx.fillText(pTxt, axisX + 6, pyVal + 3.5);
+        }
+
+        // Blue translucent range bar on Bottom Time Scale
+        const timeY = h - 24;
+        if (maxX - minX >= 2) {
+          ctx.fillStyle = 'rgba(41, 98, 255, 0.22)';
+          ctx.fillRect(minX, timeY, maxX - minX, 24);
+        }
+        const fmtDt = (sec: number) => {
+          const dt = new Date(sec * 1000);
+          return dt.toLocaleDateString('en-US', { month: 'short', day: '2-digit', year: '2-digit' });
+        };
+        for (const [txVal, tSec] of [
+          [minX, minT],
+          [maxX, maxT],
+        ] as const) {
+          if (maxX - minX < 68 && txVal === maxX) continue;
+          const lbl = fmtDt(tSec);
+          const tw = ctx.measureText(lbl).width + 10;
+          const bx = Math.max(plotLeft + 2, Math.min(plotRight - tw - 2, txVal - tw / 2));
+          ctx.fillStyle = '#2962ff';
+          ctx.beginPath();
+          ctx.roundRect(bx, timeY + 3, tw, 18, 3);
+          ctx.fill();
+          ctx.fillStyle = '#ffffff';
+          ctx.fillText(lbl, bx + 5, timeY + 15);
+        }
+      }
+    }
+
+    if (drawingTool === 'dot' && dotCursorPos) {
+      ctx.save();
+      ctx.fillStyle = '#ffffff';
+      ctx.strokeStyle = '#2962ff';
+      ctx.lineWidth = 2;
+      ctx.beginPath();
+      ctx.arc(dotCursorPos.x, dotCursorPos.y, 4, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.stroke();
+      ctx.restore();
+    }
   }, [
     chart,
     chartSettings.scalePosition,
     drawSessionBreaks,
+    drawKeyLevelsAndStructure,
     drawVolumeProfiles,
     drawAsianSessions,
     drawAlertsPositionsEvents,
     visibleDrawings,
+    selectedDrawing,
     drawingsHidden,
     selectedDrawingId,
     draftPoints,
     cursorPoint,
     drawingTool,
+    dotCursorPos,
     brushPoints,
     measureBox,
     timeframeSeconds,
+    candles,
+    timeToX,
+    priceToY,
     drawSingle,
   ]);
 
@@ -2524,35 +3532,73 @@ export const DrawingOverlayCanvas: React.FC<DrawingOverlayCanvasProps> = ({
     selectedDrawing,
     visibleDrawings,
     drawingsLocked,
+    isDrawingLocked,
     scalePosition: chartSettings.scalePosition,
+    magnetMode: chartSettings.magnetMode,
+    showPlusButton: chartSettings.showPlusButton,
+    positions,
+    positionsHidden,
+    symbolWorkingOrders,
+    showBrackets: chartSettings.showBrackets && chartSettings.showPositionsOnChart,
+    showOrdersOnChart: chartSettings.showOrdersOnChart,
     getDrawingHandles,
     hitTestDrawing,
     xyToPoint,
+    constrainWithShift,
+    onAddDrawing,
     onUpdateDrawing,
+    updatePosition,
+    updatePendingOrder,
     timeToLogical,
     logicalToTime,
     priceToY,
+    timeToX,
+    countBarsBetween,
+    measureBox,
+    candles,
+    onOpenSymbolSettings,
   });
   latestDragCtxRef.current = {
     selectedDrawing,
     visibleDrawings,
     drawingsLocked,
+    isDrawingLocked,
     scalePosition: chartSettings.scalePosition,
+    magnetMode: chartSettings.magnetMode,
+    showPlusButton: chartSettings.showPlusButton,
+    positions,
+    positionsHidden,
+    symbolWorkingOrders,
+    showBrackets: chartSettings.showBrackets && chartSettings.showPositionsOnChart,
+    showOrdersOnChart: chartSettings.showOrdersOnChart,
     getDrawingHandles,
     hitTestDrawing,
     xyToPoint,
+    constrainWithShift,
+    onAddDrawing,
     onUpdateDrawing,
+    updatePosition,
+    updatePendingOrder,
     timeToLogical,
     logicalToTime,
     priceToY,
+    timeToX,
+    countBarsBetween,
+    measureBox,
+    candles,
+    onOpenSymbolSettings,
   };
 
-  // Capture-phase selection, flexible drag-move/resize (unless locked), and right-click context menu
+  // Capture-phase selection, flexible drag-move/resize (unless locked), Ctrl+Drag clone, Shift straight/axis lock, draggable TP/SL/Orders, and Price Scale Hover +
   useEffect(() => {
     const selectMode = isSelectionTool(drawingTool);
     const hostEl = canvasRef.current?.parentElement?.parentElement as HTMLElement | null;
     if (!selectMode || !hostEl || drawingsHidden) {
       dragRef.current = null;
+      tradeDragRef.current = null;
+      quickMeasureRef.current = null;
+      lastDragPointerRef.current = null;
+      setHudInfo(null);
       if (hostEl) hostEl.style.cursor = '';
       return;
     }
@@ -2568,13 +3614,59 @@ export const DrawingOverlayCanvas: React.FC<DrawingOverlayCanvasProps> = ({
         scalePosition === 'right'
           ? Math.max(plotLeft + 40, rect.width - Math.max(0, scaleWidth))
           : rect.width;
-      return { rect, plotLeft, plotRight, h: rect.height };
+      return { rect, plotLeft, plotRight, h: rect.height, scaleWidth };
+    };
+
+    const resolveTradeHandleAt = (y: number, x: number, bounds: { plotLeft: number; plotRight: number }) => {
+      const {
+        positions: posList,
+        positionsHidden: posHidden,
+        symbolWorkingOrders: ordList,
+        showBrackets,
+        showOrdersOnChart,
+        priceToY: toY,
+      } = latestDragCtxRef.current;
+      if (x < bounds.plotLeft || x > bounds.plotRight) return null;
+
+      if (showBrackets && !posHidden) {
+        for (const p of posList) {
+          if (p.symbolId !== symbolId) continue;
+          if (p.tpPrice !== undefined) {
+            const yTp = toY(p.tpPrice);
+            if (yTp !== null && Math.abs(y - yTp) <= 8) {
+              return { kind: 'pos_tp' as const, id: p.id };
+            }
+          }
+          if (p.slPrice !== undefined) {
+            const ySl = toY(p.slPrice);
+            if (ySl !== null && Math.abs(y - ySl) <= 8) {
+              return { kind: 'pos_sl' as const, id: p.id };
+            }
+          }
+        }
+      }
+      if (showOrdersOnChart) {
+        for (const ord of ordList) {
+          const px = ord.limitPrice ?? ord.stopPrice;
+          if (px === undefined) continue;
+          const yo = toY(px);
+          if (yo !== null && Math.abs(y - yo) <= 8) {
+            return { kind: 'order_entry' as const, id: ord.id };
+          }
+        }
+      }
+      return null;
     };
 
     const resolveTargetAt = (x: number, y: number, bounds: { plotLeft: number; plotRight: number; h: number }) => {
-      const { selectedDrawing: sel, visibleDrawings: vis, drawingsLocked: lockedAll, getDrawingHandles: getHandles, hitTestDrawing: hitTest } =
-        latestDragCtxRef.current;
-      if (sel && !lockedAll && !sel.locked) {
+      const {
+        selectedDrawing: sel,
+        visibleDrawings: vis,
+        isDrawingLocked: lockedFn,
+        getDrawingHandles: getHandles,
+        hitTestDrawing: hitTest,
+      } = latestDragCtxRef.current;
+      if (sel && !lockedFn(sel)) {
         const handles = getHandles(sel, bounds.plotLeft, bounds.plotRight, bounds.h);
         for (const hd of handles) {
           if (Math.hypot(x - hd.x, y - hd.y) <= 13) {
@@ -2589,6 +3681,132 @@ export const DrawingOverlayCanvas: React.FC<DrawingOverlayCanvasProps> = ({
       return { kind: 'body' as const, drawing: hitObj };
     };
 
+    const computeAngleHud = (x: number, y: number, d: ChartDrawing) => {
+      if (
+        d.type === 'trendline' ||
+        d.type === 'ray' ||
+        d.type === 'extended' ||
+        d.type === 'infoline' ||
+        d.type === 'trendangle' ||
+        d.type === 'fib'
+      ) {
+        const { timeToX: toX, priceToY: toY, countBarsBetween: countBars, candles: curCandles } = latestDragCtxRef.current;
+        const x1 = toX(d.p1.time);
+        const y1 = toY(d.p1.price);
+        const x2 = toX(d.p2.time);
+        const y2 = toY(d.p2.price);
+        if (x1 !== null && y1 !== null && x2 !== null && y2 !== null) {
+          const ang = Math.round((-Math.atan2(y2 - y1, x2 - x1) * 180) / Math.PI);
+          const diff = d.p2.price - d.p1.price;
+          const pct = d.p1.price ? (diff / d.p1.price) * 100 : 0;
+          const bars = countBars(d.p1.time, d.p2.time);
+          const prec = curCandles.length > 0 ? precisionFor(curCandles[curCandles.length - 1].close) : 2;
+          setHudInfo({
+            x: x + 14,
+            y: Math.max(12, y - 28),
+            text: `${ang}° · ${diff >= 0 ? '+' : ''}${diff.toFixed(prec)} (${pct >= 0 ? '+' : ''}${pct.toFixed(2)}%) · ${bars} bars`,
+          });
+          return;
+        }
+      }
+      setHudInfo(null);
+    };
+
+    const applyDragUpdate = (x: number, y: number, shiftKey: boolean, ctrlKey: boolean) => {
+      const drag = dragRef.current;
+      if (!drag) return;
+      const {
+        xyToPoint: toPoint,
+        constrainWithShift: constrainShift,
+        onUpdateDrawing: updateFn,
+        timeToLogical: toLogical,
+        logicalToTime: toTime,
+        priceToY: toY,
+        isDrawingLocked: lockedFn,
+        magnetMode,
+      } = latestDragCtxRef.current;
+
+      if (lockedFn(drag.orig)) {
+        dragRef.current = null;
+        lastDragPointerRef.current = null;
+        setModifierBadge(null);
+        setHudInfo(null);
+        hostEl.style.cursor = '';
+        return;
+      }
+
+      if (drag.mode === 'handle' && drag.handleKey) {
+        const anchorPt = shiftKey ? getAnchorPointForHandle(drag.orig, drag.handleKey) : null;
+        if (shiftKey && anchorPt) {
+          const mode: 'line' | 'square' = isSquareConstraintType(drag.orig.type) ? 'square' : 'line';
+          const constrained = constrainShift(x, y, anchorPt, mode, ctrlKey);
+          if (constrained) {
+            setModifierBadge(constrained.label);
+            const updated = updateDrawingHandle(drag.orig, drag.handleKey, constrained.pt);
+            updateFn(updated);
+            computeAngleHud(x, y, updated);
+            return;
+          }
+        }
+        const pt = toPoint(x, y, true, ctrlKey);
+        if (!pt) return;
+        if (ctrlKey) {
+          setModifierBadge(magnetMode === 'off' ? 'Magnet Snap' : 'Freehand');
+        } else {
+          setModifierBadge(null);
+        }
+        const updated = updateDrawingHandle(drag.orig, drag.handleKey, pt);
+        updateFn(updated);
+        computeAngleHud(x, y, updated);
+      } else {
+        const pt = toPoint(x, y, false, false);
+        const curLogical = chart ? chart.timeScale().coordinateToLogical(x) : null;
+        if (!pt || curLogical === null) return;
+
+        let dLogical = Number(curLogical) - drag.startLogical;
+        let dy = y - drag.startY;
+        const dpFallback = pt.price - drag.startPoint.price;
+
+        if (shiftKey) {
+          if (Math.abs(x - drag.startX) >= Math.abs(dy)) {
+            dy = 0;
+            setModifierBadge('Horizontal Lock');
+          } else {
+            dLogical = 0;
+            setModifierBadge('Vertical Lock');
+          }
+        } else {
+          setModifierBadge(null);
+        }
+
+        const moveTimeOnly = (time: number): number => {
+          if (dLogical === 0) return time;
+          const origLog = toLogical(time);
+          if (origLog === null) return time + (pt.time - drag.startPoint.time);
+          return toTime(origLog + dLogical) ?? time;
+        };
+
+        const movePriceOnly = (price: number): number => {
+          if (dy === 0) return price;
+          if (!series) return price + dpFallback;
+          const origY = toY(price);
+          if (origY === null) return price + dpFallback;
+          const moved = series.coordinateToPrice(origY + dy);
+          if (moved === null || !Number.isFinite(Number(moved))) {
+            return price + dpFallback;
+          }
+          return Number(moved);
+        };
+
+        const movePt = (p: ChartPoint): ChartPoint => ({
+          time: moveTimeOnly(p.time),
+          price: movePriceOnly(p.price),
+        });
+
+        updateFn(shiftDrawingWithMapper(drag.orig, movePt, movePriceOnly, moveTimeOnly));
+      }
+    };
+
     const onCapturePointerDown = (e: PointerEvent) => {
       if (e.button !== 0) return;
       const target = e.target as HTMLElement | null;
@@ -2601,20 +3819,60 @@ export const DrawingOverlayCanvas: React.FC<DrawingOverlayCanvasProps> = ({
       const y = e.clientY - bounds.rect.top;
       if (x < bounds.plotLeft || x > bounds.plotRight || y < 0 || y > bounds.h) return;
 
+      const { isDrawingLocked: lockedFn, xyToPoint: toPoint, onAddDrawing: addFn, measureBox: curMeasure } =
+        latestDragCtxRef.current;
+
+      // Second click when quick-measuring via Shift+Click completes the ruler box
+      if (quickMeasureRef.current) {
+        const pt = toPoint(x, y, true, e.ctrlKey || e.metaKey);
+        if (pt) {
+          setMeasureBox({ p1: quickMeasureRef.current.p1, p2: pt });
+        }
+        quickMeasureRef.current = null;
+        setModifierBadge(null);
+        e.stopPropagation();
+        e.preventDefault();
+        return;
+      }
+
+      // 1. Check draggable TP / SL / Working Order lines first
+      const tradeHit = resolveTradeHandleAt(y, x, bounds);
+      if (tradeHit) {
+        e.stopPropagation();
+        e.preventDefault();
+        tradeDragRef.current = tradeHit;
+        hostEl.style.cursor = 'ns-resize';
+        return;
+      }
+
       const hit = resolveTargetAt(x, y, bounds);
       if (!hit) {
+        // TradingView-style Quick Measure: Shift + Click / Shift + Drag in crosshair mode
+        if (e.shiftKey) {
+          const pt = toPoint(x, y, true, e.ctrlKey || e.metaKey);
+          if (pt) {
+            e.stopPropagation();
+            e.preventDefault();
+            setSelectedDrawingId(null);
+            quickMeasureRef.current = { p1: pt, startX: x, startY: y, isDragging: false };
+            setMeasureBox({ p1: pt, p2: pt });
+            setModifierBadge('Quick Measure');
+          }
+          return;
+        }
+        if (curMeasure) setMeasureBox(null);
         setSelectedDrawingId(null);
         return;
       }
 
       setSelectedDrawingId(hit.drawing.id);
-
-      const { drawingsLocked: lockedAll, xyToPoint: toPoint } = latestDragCtxRef.current;
-      if (lockedAll || hit.drawing.locked) return;
+      if (lockedFn(hit.drawing)) return;
 
       const logicalRaw = chart ? chart.timeScale().coordinateToLogical(x) : null;
+      const ctrlHeld = e.ctrlKey || e.metaKey;
+
       if (hit.kind === 'handle') {
-        const pt = toPoint(x, y, true);
+        const pt = toPoint(x, y, true, ctrlHeld);
         if (!pt) return;
         e.stopPropagation();
         e.preventDefault();
@@ -2624,37 +3882,59 @@ export const DrawingOverlayCanvas: React.FC<DrawingOverlayCanvasProps> = ({
           handleKey: hit.handleKey,
           startPoint: pt,
           startLogical: logicalRaw !== null ? Number(logicalRaw) : 0,
+          startX: x,
           startY: y,
           orig: hit.drawing,
         };
+        lastDragPointerRef.current = { x, y };
         hostEl.style.cursor = 'grabbing';
       } else {
-        const pt = toPoint(x, y, false);
+        const pt = toPoint(x, y, false, false);
         if (!pt || logicalRaw === null) return;
         e.stopPropagation();
         e.preventDefault();
+
+        // TradingView Ctrl/Cmd + Drag: instant clone & drag copy
+        let targetDrawing = hit.drawing;
+        if (ctrlHeld) {
+          const cloned: ChartDrawing = {
+            ...hit.drawing,
+            id: `${hit.drawing.type}-${Date.now()}-${Math.random().toString(36).slice(2, 5)}`,
+          };
+          addFn(cloned);
+          setSelectedDrawingId(cloned.id);
+          setModifierBadge('Cloned');
+          targetDrawing = cloned;
+        }
+
         dragRef.current = {
           mode: 'move',
-          drawingId: hit.drawing.id,
+          drawingId: targetDrawing.id,
           startPoint: pt,
           startLogical: Number(logicalRaw),
+          startX: x,
           startY: y,
-          orig: hit.drawing,
+          orig: targetDrawing,
         };
+        lastDragPointerRef.current = { x, y };
         hostEl.style.cursor = 'grabbing';
       }
     };
 
-    // Block lightweight-charts' internal mousedown/touchstart pan handlers when dragging a drawing
     const onCaptureMouseOrTouchDown = (e: MouseEvent | TouchEvent) => {
       const target = e.target as HTMLElement | null;
       if (target?.closest('.gebeya-drawing-ui')) return;
-      if (dragRef.current) {
+      if (dragRef.current || tradeDragRef.current || quickMeasureRef.current) {
         e.stopPropagation();
         e.preventDefault();
         return;
       }
       if ('button' in e && e.button !== 0) return;
+      if ('shiftKey' in e && e.shiftKey) {
+        e.stopPropagation();
+        e.preventDefault();
+        return;
+      }
       const bounds = getPlotBounds();
       if (!bounds) return;
       const clientX = 'touches' in e ? e.touches[0]?.clientX : e.clientX;
@@ -2664,9 +3944,15 @@ export const DrawingOverlayCanvas: React.FC<DrawingOverlayCanvasProps> = ({
       const y = clientY - bounds.rect.top;
       if (x < bounds.plotLeft || x > bounds.plotRight || y < 0 || y > bounds.h) return;
 
+      if (resolveTradeHandleAt(y, x, bounds)) {
+        e.stopPropagation();
+        e.preventDefault();
+        return;
+      }
+
       const hit = resolveTargetAt(x, y, bounds);
-      const { drawingsLocked: lockedAll } = latestDragCtxRef.current;
-      if (hit && !lockedAll && !hit.drawing.locked) {
+      const { isDrawingLocked: lockedFn } = latestDragCtxRef.current;
+      if (hit && !lockedFn(hit.drawing)) {
         e.stopPropagation();
         e.preventDefault();
       }
@@ -2693,12 +3979,96 @@ export const DrawingOverlayCanvas: React.FC<DrawingOverlayCanvasProps> = ({
     };
 
     const onWindowPointerMove = (e: PointerEvent) => {
-      const drag = dragRef.current;
       const bounds = getPlotBounds();
       if (!bounds) return;
       const x = e.clientX - bounds.rect.left;
       const y = e.clientY - bounds.rect.top;
 
+      // Update Price Scale Hover "+" indicator when cursor is near plot/axis
+      const { showPlusButton, scalePosition } = latestDragCtxRef.current;
+      if (
+        showPlusButton &&
+        series &&
+        !dragRef.current &&
+        !tradeDragRef.current &&
+        y >= 16 &&
+        y <= bounds.h - 24 &&
+        x >= 0 &&
+        x <= bounds.rect.width &&
+        (scalePosition === 'right'
+          ? x >= bounds.plotRight - 48
+          : x <= bounds.plotLeft + 48)
+      ) {
+        const hp = series.coordinateToPrice(y);
+        if (hp !== null && Number.isFinite(Number(hp))) {
+          setAxisHover({
+            x: scalePosition === 'right' ? bounds.plotRight - 22 : bounds.plotLeft + 4,
+            y: Math.max(14, Math.min(bounds.h - 26, y - 10)),
+            price: Number(hp),
+          });
+        }
+      } else if (!axisMenu) {
+        setAxisHover(null);
+      }
+
+      if (tradeDragRef.current && series) {
+        e.stopPropagation();
+        const rawP = series.coordinateToPrice(y);
+        if (rawP !== null && Number.isFinite(Number(rawP)) && Number(rawP) > 0) {
+          const nextPrice = Number(rawP);
+          const {
+            positions: posList,
+            symbolWorkingOrders: ordList,
+            updatePosition: updPos,
+            updatePendingOrder: updOrd,
+            candles: curCandles,
+          } = latestDragCtxRef.current;
+          const prec = curCandles.length > 0 ? precisionFor(curCandles[curCandles.length - 1].close) : 2;
+          const td = tradeDragRef.current;
+          if (td.kind === 'pos_tp' || td.kind === 'pos_sl') {
+            const p = posList.find((item) => item.id === td.id);
+            if (p) {
+              if (td.kind === 'pos_tp') updPos(p.id, { tpPrice: nextPrice });
+              else updPos(p.id, { slPrice: nextPrice });
+              const diff = p.side === 'long' ? nextPrice - p.entryPrice : p.entryPrice - nextPrice;
+              const pct = p.entryPrice ? (diff / p.entryPrice) * 100 : 0;
+              const riskUnit = p.slPrice !== undefined ? Math.abs(p.entryPrice - p.slPrice) : 0;
+              const rMult = riskUnit > 0 ? ` · ${(diff / riskUnit).toFixed(1)}R` : '';
+              setHudInfo({
+                x: Math.min(bounds.plotRight - 180, Math.max(bounds.plotLeft + 10, x + 12)),
+                y: Math.max(12, y - 28),
+                text: `${td.kind === 'pos_tp' ? 'TP' : 'SL'} ${nextPrice.toFixed(prec)} · ${
+                  diff >= 0 ? '+' : ''
+                }$${(diff * p.size).toFixed(2)} (${pct >= 0 ? '+' : ''}${pct.toFixed(2)}%${rMult})`,
+              });
+            }
+          } else if (td.kind === 'order_entry') {
+            const ord = ordList.find((o) => o.id === td.id);
+            if (ord) {
+              updOrd(ord.id, ord.orderType === 'stop' ? { stopPrice: nextPrice } : { limitPrice: nextPrice });
+              setHudInfo({
+                x: Math.min(bounds.plotRight - 160, Math.max(bounds.plotLeft + 10, x + 12)),
+                y: Math.max(12, y - 28),
+                text: `${ord.side.toUpperCase()} ${ord.orderType.toUpperCase()} @ ${nextPrice.toFixed(prec)}`,
+              });
+            }
+          }
+        }
+        return;
+      }
+
+      if (quickMeasureRef.current) {
+        if (Math.hypot(x - quickMeasureRef.current.startX, y - quickMeasureRef.current.startY) > 8) {
+          quickMeasureRef.current.isDragging = true;
+        }
+        const pt = latestDragCtxRef.current.xyToPoint(x, y, true, e.ctrlKey || e.metaKey);
+        if (pt) {
+          setMeasureBox({ p1: quickMeasureRef.current.p1, p2: pt });
+        }
+        return;
+      }
+
+      const drag = dragRef.current;
       if (!drag) {
         const target = e.target as HTMLElement | null;
         if (
@@ -2708,13 +4078,24 @@ export const DrawingOverlayCanvas: React.FC<DrawingOverlayCanvasProps> = ({
           y < 0 ||
           y > bounds.h
         ) {
+          if (drawingTool === 'dot') setDotCursorPos(null);
           if (hostEl.style.cursor) hostEl.style.cursor = '';
+          return;
+        }
+        if (drawingTool === 'dot') {
+          setDotCursorPos({ x, y });
+          hostEl.style.cursor = 'none';
+          return;
+        }
+        const tradeHit = resolveTradeHandleAt(y, x, bounds);
+        if (tradeHit) {
+          hostEl.style.cursor = 'ns-resize';
           return;
         }
         const hit = resolveTargetAt(x, y, bounds);
         if (!hit) {
-          if (hostEl.style.cursor) hostEl.style.cursor = '';
-        } else if (latestDragCtxRef.current.drawingsLocked || hit.drawing.locked) {
+          hostEl.style.cursor = drawingTool === 'arrow_cursor' ? 'default' : '';
+        } else if (latestDragCtxRef.current.isDrawingLocked(hit.drawing)) {
           hostEl.style.cursor = 'not-allowed';
         } else if (hit.kind === 'handle') {
           hostEl.style.cursor = 'pointer';
@@ -2725,70 +4106,63 @@ export const DrawingOverlayCanvas: React.FC<DrawingOverlayCanvasProps> = ({
       }
 
       e.stopPropagation();
-      const {
-        xyToPoint: toPoint,
-        onUpdateDrawing: updateFn,
-        timeToLogical: toLogical,
-        logicalToTime: toTime,
-        priceToY: toY,
-        drawingsLocked: lockedAll,
-      } = latestDragCtxRef.current;
+      lastDragPointerRef.current = { x, y };
+      applyDragUpdate(x, y, e.shiftKey, e.ctrlKey || e.metaKey);
+    };
 
-      if (lockedAll || drag.orig.locked) {
-        dragRef.current = null;
-        hostEl.style.cursor = '';
+    const onHostDoubleClick = (e: MouseEvent) => {
+      const target = e.target as HTMLElement | null;
+      if (target?.closest('.gebeya-drawing-ui')) return;
+      const bounds = getPlotBounds();
+      if (!bounds) return;
+      const x = e.clientX - bounds.rect.left;
+      const y = e.clientY - bounds.rect.top;
+      if (x < bounds.plotLeft || x > bounds.plotRight || y < 0 || y > bounds.h - 26) return;
+      const hit = resolveTargetAt(x, y, bounds);
+      if (hit) {
+        e.preventDefault();
+        e.stopPropagation();
+        setObjectModalId(hit.drawing.id);
         return;
       }
+      e.preventDefault();
+      latestDragCtxRef.current.onOpenSymbolSettings?.();
+    };
 
-      if (drag.mode === 'handle' && drag.handleKey) {
-        const pt = toPoint(x, y, true);
-        if (!pt) return;
-        updateFn(updateDrawingHandle(drag.orig, drag.handleKey, pt));
-      } else {
-        const pt = toPoint(x, y, false);
-        const curLogical = chart ? chart.timeScale().coordinateToLogical(x) : null;
-        if (!pt || curLogical === null) return;
-
-        const dLogical = Number(curLogical) - drag.startLogical;
-        const dy = y - drag.startY;
-        const dpFallback = pt.price - drag.startPoint.price;
-
-        const moveTimeOnly = (time: number): number => {
-          const origLog = toLogical(time);
-          if (origLog === null) return time + (pt.time - drag.startPoint.time);
-          return toTime(origLog + dLogical) ?? time;
-        };
-
-        const movePriceOnly = (price: number): number => {
-          if (!series) return price + dpFallback;
-          const origY = toY(price);
-          if (origY === null) return price + dpFallback;
-          const moved = series.coordinateToPrice(origY + dy);
-          if (moved === null || !Number.isFinite(Number(moved))) {
-            return price + dpFallback;
-          }
-          return Number(moved);
-        };
-
-        const movePt = (p: ChartPoint): ChartPoint => ({
-          time: moveTimeOnly(p.time),
-          price: movePriceOnly(p.price),
-        });
-
-        updateFn(shiftDrawingWithMapper(drag.orig, movePt, movePriceOnly, moveTimeOnly));
+    const onModifierKeyChange = (e: KeyboardEvent) => {
+      if (e.key !== 'Shift' && e.key !== 'Control' && e.key !== 'Meta') return;
+      if (dragRef.current && lastDragPointerRef.current) {
+        applyDragUpdate(
+          lastDragPointerRef.current.x,
+          lastDragPointerRef.current.y,
+          e.shiftKey,
+          e.ctrlKey || e.metaKey
+        );
       }
     };
 
     const onCaptureBlockWhileDragging = (e: Event) => {
-      if (dragRef.current) {
+      if (dragRef.current || tradeDragRef.current || quickMeasureRef.current) {
         e.stopPropagation();
         if (e.cancelable) e.preventDefault();
       }
     };
 
     const onWindowPointerUp = () => {
+      if (quickMeasureRef.current?.isDragging) {
+        quickMeasureRef.current = null;
+        setModifierBadge(null);
+      }
+      if (tradeDragRef.current) {
+        tradeDragRef.current = null;
+        setHudInfo(null);
+        hostEl.style.cursor = '';
+      }
       if (dragRef.current) {
         dragRef.current = null;
+        lastDragPointerRef.current = null;
+        setModifierBadge(null);
+        setHudInfo(null);
         hostEl.style.cursor = '';
       }
     };
@@ -2797,7 +4171,10 @@ export const DrawingOverlayCanvas: React.FC<DrawingOverlayCanvasProps> = ({
     hostEl.addEventListener('mousedown', onCaptureMouseOrTouchDown, true);
     hostEl.addEventListener('touchstart', onCaptureMouseOrTouchDown, { capture: true, passive: false });
     hostEl.addEventListener('contextmenu', onContextMenu, true);
+    hostEl.addEventListener('dblclick', onHostDoubleClick, true);
     window.addEventListener('pointermove', onWindowPointerMove, true);
+    window.addEventListener('keydown', onModifierKeyChange);
+    window.addEventListener('keyup', onModifierKeyChange);
     window.addEventListener('mousemove', onCaptureBlockWhileDragging, true);
     window.addEventListener('touchmove', onCaptureBlockWhileDragging, { capture: true, passive: false });
     window.addEventListener('pointerup', onWindowPointerUp, true);
@@ -2809,25 +4186,72 @@ export const DrawingOverlayCanvas: React.FC<DrawingOverlayCanvasProps> = ({
       hostEl.removeEventListener('mousedown', onCaptureMouseOrTouchDown, true);
       hostEl.removeEventListener('touchstart', onCaptureMouseOrTouchDown, true);
       hostEl.removeEventListener('contextmenu', onContextMenu, true);
+      hostEl.removeEventListener('dblclick', onHostDoubleClick, true);
       window.removeEventListener('pointermove', onWindowPointerMove, true);
+      window.removeEventListener('keydown', onModifierKeyChange);
+      window.removeEventListener('keyup', onModifierKeyChange);
       window.removeEventListener('mousemove', onCaptureBlockWhileDragging, true);
       window.removeEventListener('touchmove', onCaptureBlockWhileDragging, true);
       window.removeEventListener('pointerup', onWindowPointerUp, true);
       window.removeEventListener('pointercancel', onWindowPointerUp, true);
       window.removeEventListener('mouseup', onWindowPointerUp, true);
       window.removeEventListener('blur', onWindowPointerUp);
+      setDotCursorPos(null);
       hostEl.style.cursor = '';
       dragRef.current = null;
+      tradeDragRef.current = null;
+      quickMeasureRef.current = null;
+      lastDragPointerRef.current = null;
     };
-  }, [drawingTool, drawingsHidden, chart, series]);
+  }, [drawingTool, drawingsHidden, chart, series, symbolId, axisMenu]);
 
   const isInteractive = !isSelectionTool(drawingTool);
+
+  const resolveDraftPoint = useCallback(
+    (x: number, y: number, shiftKey: boolean, ctrlKey: boolean): ChartPoint | null => {
+      if (shiftKey && draftPoints.length > 0 && drawingTool !== 'brush' && drawingTool !== 'highlighter') {
+        const anchorPt = draftPoints[draftPoints.length - 1];
+        const mode: 'line' | 'square' = isSquareConstraintType(drawingTool) ? 'square' : 'line';
+        const constrained = constrainWithShift(x, y, anchorPt, mode, ctrlKey);
+        if (constrained) {
+          setModifierBadge(constrained.label);
+          return constrained.pt;
+        }
+      }
+      if (ctrlKey) {
+        setModifierBadge(chartSettings.magnetMode === 'off' ? 'Magnet Snap' : 'Freehand');
+      } else {
+        setModifierBadge(null);
+      }
+      return xyToPoint(x, y, true, ctrlKey);
+    },
+    [draftPoints, drawingTool, constrainWithShift, xyToPoint, chartSettings.magnetMode]
+  );
+
+  // Immediately re-evaluate Shift / Ctrl constraints mid-placement even before mouse moves
+  useEffect(() => {
+    if (!isInteractive || draftPoints.length === 0) return;
+    const onModKey = (e: KeyboardEvent) => {
+      if (e.key !== 'Shift' && e.key !== 'Control' && e.key !== 'Meta') return;
+      const last = lastDraftPointerRef.current;
+      if (!last) return;
+      const nextPt = resolveDraftPoint(last.x, last.y, e.shiftKey, e.ctrlKey || e.metaKey);
+      if (nextPt) setCursorPoint(nextPt);
+    };
+    window.addEventListener('keydown', onModKey);
+    window.addEventListener('keyup', onModKey);
+    return () => {
+      window.removeEventListener('keydown', onModKey);
+      window.removeEventListener('keyup', onModKey);
+    };
+  }, [isInteractive, draftPoints.length, resolveDraftPoint]);
 
   const handlePointerDown = (e: React.PointerEvent<HTMLCanvasElement>) => {
     if (!isInteractive) return;
     const rect = e.currentTarget.getBoundingClientRect();
     const x = e.clientX - rect.left;
     const y = e.clientY - rect.top;
+    const ctrlHeld = e.ctrlKey || e.metaKey;
 
     if (drawingTool === 'eraser') {
       if (drawingsLocked) return;
@@ -2838,7 +4262,7 @@ export const DrawingOverlayCanvas: React.FC<DrawingOverlayCanvasProps> = ({
 
     if (drawingsLocked && drawingTool !== 'measure') return;
 
-    const pt = xyToPoint(x, y, true);
+    const pt = resolveDraftPoint(x, y, e.shiftKey, ctrlHeld);
     if (!pt) return;
 
     if (
@@ -2866,6 +4290,7 @@ export const DrawingOverlayCanvas: React.FC<DrawingOverlayCanvasProps> = ({
         createdInterval: timeframe,
       });
       setSelectedDrawingId(createdId);
+      setModifierBadge(null);
       finishPlacement();
       return;
     }
@@ -2892,21 +4317,32 @@ export const DrawingOverlayCanvas: React.FC<DrawingOverlayCanvasProps> = ({
         setMeasureBox(null);
         setDraftPoints([pt]);
         setCursorPoint(pt);
+        lastDraftPointerRef.current = { x, y, shiftKey: e.shiftKey, ctrlKey: ctrlHeld };
       } else {
         setMeasureBox({ p1: draftPoints[0], p2: pt });
         setDraftPoints([]);
+        setModifierBadge(null);
       }
       return;
     }
 
     if (isPolyTool(drawingTool)) {
       const maxPts =
-        drawingTool === 'elliott_impulse'
+        drawingTool === 'headshoulders_complex'
+          ? 7
+          : drawingTool === 'elliott_impulse' ||
+            drawingTool === 'elliott_wedge' ||
+            drawingTool === 'elliott_combo'
           ? 6
-          : drawingTool === 'elliott_corr'
-          ? 4
-          : drawingTool === 'headshoulders'
+          : drawingTool === 'headshoulders' ||
+            drawingTool === 'headshoulders_inv' ||
+            drawingTool === 'headshoulders_sloped' ||
+            drawingTool === 'elliott_triangle'
           ? 5
+          : drawingTool === 'elliott_corr' ||
+            drawingTool === 'elliott_zigzag' ||
+            drawingTool === 'elliott_flat'
+          ? 4
           : 999;
       const next = [...draftPoints, pt];
       if (next.length >= maxPts) {
@@ -2921,11 +4357,13 @@ export const DrawingOverlayCanvas: React.FC<DrawingOverlayCanvasProps> = ({
           createdInterval: timeframe,
         });
         setDraftPoints([]);
+        setModifierBadge(null);
         setSelectedDrawingId(createdId);
         finishPlacement();
       } else {
         setDraftPoints(next);
         setCursorPoint(pt);
+        lastDraftPointerRef.current = { x, y, shiftKey: e.shiftKey, ctrlKey: ctrlHeld };
       }
       return;
     }
@@ -2934,6 +4372,7 @@ export const DrawingOverlayCanvas: React.FC<DrawingOverlayCanvasProps> = ({
       if (draftPoints.length === 0) {
         setDraftPoints([pt]);
         setCursorPoint(pt);
+        lastDraftPointerRef.current = { x, y, shiftKey: e.shiftKey, ctrlKey: ctrlHeld };
       } else {
         const createdId = `${drawingTool}-${Date.now()}`;
         onAddDrawing({
@@ -2952,6 +4391,7 @@ export const DrawingOverlayCanvas: React.FC<DrawingOverlayCanvasProps> = ({
           createdInterval: timeframe,
         });
         setDraftPoints([]);
+        setModifierBadge(null);
         setSelectedDrawingId(createdId);
         finishPlacement();
       }
@@ -2962,10 +4402,12 @@ export const DrawingOverlayCanvas: React.FC<DrawingOverlayCanvasProps> = ({
       if (draftPoints.length === 0) {
         setDraftPoints([pt]);
         setCursorPoint(pt);
+        lastDraftPointerRef.current = { x, y, shiftKey: e.shiftKey, ctrlKey: ctrlHeld };
       } else {
         setTextModal({ x, y, p1: draftPoints[0], p2: pt, mode: 'callout' });
         setTextValue('');
         setDraftPoints([]);
+        setModifierBadge(null);
       }
       return;
     }
@@ -2974,6 +4416,7 @@ export const DrawingOverlayCanvas: React.FC<DrawingOverlayCanvasProps> = ({
       if (draftPoints.length === 0) {
         setDraftPoints([pt]);
         setCursorPoint(pt);
+        lastDraftPointerRef.current = { x, y, shiftKey: e.shiftKey, ctrlKey: ctrlHeld };
       } else {
         const p1 = draftPoints[0];
         const isLong = drawingTool === 'long';
@@ -2992,6 +4435,7 @@ export const DrawingOverlayCanvas: React.FC<DrawingOverlayCanvasProps> = ({
           createdInterval: timeframe,
         });
         setDraftPoints([]);
+        setModifierBadge(null);
         setSelectedDrawingId(createdId);
         finishPlacement();
       }
@@ -3002,6 +4446,7 @@ export const DrawingOverlayCanvas: React.FC<DrawingOverlayCanvasProps> = ({
       if (draftPoints.length < 2) {
         setDraftPoints((prev) => [...prev, pt]);
         setCursorPoint(pt);
+        lastDraftPointerRef.current = { x, y, shiftKey: e.shiftKey, ctrlKey: ctrlHeld };
       } else {
         const createdId = `${drawingTool}-${Date.now()}`;
         onAddDrawing({
@@ -3019,6 +4464,7 @@ export const DrawingOverlayCanvas: React.FC<DrawingOverlayCanvasProps> = ({
           createdInterval: timeframe,
         });
         setDraftPoints([]);
+        setModifierBadge(null);
         setSelectedDrawingId(createdId);
         finishPlacement();
       }
@@ -3030,7 +4476,10 @@ export const DrawingOverlayCanvas: React.FC<DrawingOverlayCanvasProps> = ({
     const rect = e.currentTarget.getBoundingClientRect();
     const x = e.clientX - rect.left;
     const y = e.clientY - rect.top;
-    const pt = xyToPoint(x, y, true);
+    const ctrlHeld = e.ctrlKey || e.metaKey;
+    lastDraftPointerRef.current = { x, y, shiftKey: e.shiftKey, ctrlKey: ctrlHeld };
+
+    const pt = resolveDraftPoint(x, y, e.shiftKey, ctrlHeld);
     if (!pt) return;
 
     if (isBrushing && (drawingTool === 'brush' || drawingTool === 'highlighter')) {
@@ -3040,10 +4489,26 @@ export const DrawingOverlayCanvas: React.FC<DrawingOverlayCanvasProps> = ({
 
     if (draftPoints.length > 0) {
       setCursorPoint(pt);
+      const p1 = draftPoints[0];
+      const x1 = timeToX(p1.time);
+      const y1 = priceToY(p1.price);
+      if (x1 !== null && y1 !== null) {
+        const ang = Math.round((-Math.atan2(y - y1, x - x1) * 180) / Math.PI);
+        const diff = pt.price - p1.price;
+        const pct = p1.price ? (diff / p1.price) * 100 : 0;
+        const bars = countBarsBetween(p1.time, pt.time);
+        const prec = candles.length > 0 ? precisionFor(candles[candles.length - 1].close) : 2;
+        setHudInfo({
+          x: x + 14,
+          y: Math.max(12, y - 28),
+          text: `${ang}° · ${diff >= 0 ? '+' : ''}${diff.toFixed(prec)} (${pct >= 0 ? '+' : ''}${pct.toFixed(2)}%) · ${bars} bars`,
+        });
+      }
     }
   };
 
   const handlePointerUp = () => {
+    setHudInfo(null);
     if (isBrushing && (drawingTool === 'brush' || drawingTool === 'highlighter')) {
       setIsBrushing(false);
       if (brushPoints.length > 1) {
@@ -3096,11 +4561,13 @@ export const DrawingOverlayCanvas: React.FC<DrawingOverlayCanvasProps> = ({
     drawingTool === 'eraser'
       ? 'Click any drawing to erase'
       : isPolyTool(drawingTool)
-      ? `Click points (${draftPoints.length}) · Press Enter or Finish`
+      ? `Click points (${draftPoints.length}) · Hold Shift: 0°/45°/90° · Press Enter or Finish`
       : isThreePointTool(drawingTool)
-      ? `Point ${draftPoints.length + 1} of 3`
+      ? `Point ${draftPoints.length + 1} of 3 · Hold Shift to snap angle`
       : isInteractive && draftPoints.length === 1
-      ? 'Click second point to place'
+      ? isSquareConstraintType(drawingTool)
+        ? 'Click second corner · Hold Shift for 1:1 square/circle · Ctrl: Magnet'
+        : 'Click second point · Hold Shift for straight 0°/45°/90° · Ctrl: Magnet'
       : null;
 
   const hasShapeFill =
@@ -3117,7 +4584,8 @@ export const DrawingOverlayCanvas: React.FC<DrawingOverlayCanvasProps> = ({
       selectedDrawing.type === 'pricerange' ||
       selectedDrawing.type === 'daterange' ||
       selectedDrawing.type === 'gannbox' ||
-      selectedDrawing.type === 'gannsquare');
+      selectedDrawing.type === 'gannsquare' ||
+      selectedDrawing.type === 'anchored_vp');
 
   const matchingTemplates = selectedDrawing
     ? drawingTemplates.filter((t) => t.drawingType === selectedDrawing.type)
@@ -3155,7 +4623,7 @@ export const DrawingOverlayCanvas: React.FC<DrawingOverlayCanvasProps> = ({
         }`}
       />
 
-      {/* Selected Drawing Draggable Floating Properties Toolbar (TradingView Precision) */}
+      {/* Selected Drawing Glassy Floating Properties Toolbar (matching screenshot) */}
       {selectedDrawing && !drawingsHidden && (
         <div
           ref={floatBarRef}
@@ -3165,7 +4633,7 @@ export const DrawingOverlayCanvas: React.FC<DrawingOverlayCanvasProps> = ({
               ? { left: floatBarPos.x, top: floatBarPos.y }
               : { top: 10, left: '50%', transform: 'translateX(-50%)' }
           }
-          className="gebeya-drawing-ui glass-menu pointer-events-auto absolute z-30 flex items-center gap-1 px-1.5 py-1 rounded-[var(--radius-md)] max-w-[94%] select-none"
+          className="gebeya-drawing-ui glass-bar pointer-events-auto absolute z-30 flex items-center gap-0.5 px-2 py-1 rounded-[10px] max-w-[95%] select-none shadow-[0_12px_32px_rgba(0,0,0,0.45)]"
         >
           {/* Left drag grip */}
           <div
@@ -3189,25 +4657,30 @@ export const DrawingOverlayCanvas: React.FC<DrawingOverlayCanvasProps> = ({
               setFloatBarPos({ x: curX, y: curY });
               setDraggingBar(true);
             }}
-            className="w-4 h-6 flex items-center justify-center text-[var(--text-muted)] hover:text-[var(--text-primary)] cursor-grab active:cursor-grabbing touch-none shrink-0"
+            className="w-4 h-7 flex items-center justify-center text-[var(--text-muted)] hover:text-[var(--text-primary)] cursor-grab active:cursor-grabbing touch-none shrink-0"
           >
             <GripVertical className="w-3.5 h-3.5" />
           </div>
 
-          {/* Quick Template Switcher */}
+          {/* Quick Template Switcher (4-box + plus icon matching TradingView) */}
           <div className="relative" ref={tplMenuRef}>
             <button
               type="button"
               title="Drawing templates"
               aria-label="Drawing templates"
               onClick={() => setBarTplOpen((v) => !v)}
-              className={`w-6 h-6 rounded-[5px] flex items-center justify-center cursor-pointer transition-colors ${
+              className={`w-7 h-7 rounded-[6px] flex items-center justify-center cursor-pointer transition-colors ${
                 barTplOpen
                   ? 'bg-[var(--color-accent-soft)] text-[var(--color-accent)]'
                   : 'text-[var(--text-secondary)] hover:text-[var(--text-primary)] hover:bg-[var(--bg-hover)]'
               }`}
             >
-              <LayoutTemplate className="w-3.5 h-3.5" />
+              <svg width="16" height="16" viewBox="0 0 18 18" fill="none" stroke="currentColor" strokeWidth="1.4">
+                <rect x="2.5" y="2.5" width="5" height="5" rx="1" />
+                <rect x="10.5" y="2.5" width="5" height="5" rx="1" />
+                <rect x="2.5" y="10.5" width="5" height="5" rx="1" />
+                <path d="M13 10.5v5M10.5 13h5" strokeLinecap="round" />
+              </svg>
             </button>
             {barTplOpen && (
               <div className="absolute left-0 top-full mt-1.5 w-48 rounded-[var(--radius-md)] glass-menu py-1 z-50">
@@ -3259,22 +4732,39 @@ export const DrawingOverlayCanvas: React.FC<DrawingOverlayCanvasProps> = ({
             )}
           </div>
 
-          <div className="h-4 w-px bg-[var(--border-subtle)] mx-0.5 shrink-0" />
-
-          {/* Primary Color + Opacity */}
+          {/* Stroke / Border Color (Pencil + color bar underline) */}
           <ColorPickerPopover
             compact
-            ariaLabel="Drawing color"
-            value={selectedDrawing.color}
+            iconVariant="stroke"
+            ariaLabel="Border or stroke color"
+            value={selectedDrawing.borderColor ?? selectedDrawing.color}
             opacity={selectedDrawing.opacity ?? 100}
             onOpacityChange={(opacity) => onUpdateDrawing({ ...selectedDrawing, opacity })}
-            onChange={(color) => onUpdateDrawing({ ...selectedDrawing, color })}
+            onChange={(color) => {
+              const isBordered =
+                selectedDrawing.type === 'rect' ||
+                selectedDrawing.type === 'rect90' ||
+                selectedDrawing.type === 'ellipse' ||
+                selectedDrawing.type === 'triangle' ||
+                selectedDrawing.type === 'range' ||
+                selectedDrawing.type === 'pricerange' ||
+                selectedDrawing.type === 'daterange' ||
+                selectedDrawing.type === 'gannbox' ||
+                selectedDrawing.type === 'gannsquare';
+              onUpdateDrawing({
+                ...selectedDrawing,
+                color: isBordered ? selectedDrawing.color : color,
+                borderColor: isBordered ? color : selectedDrawing.borderColor,
+                borderVisible: isBordered ? true : selectedDrawing.borderVisible,
+              });
+            }}
           />
 
-          {/* Fill Color + Opacity for shapes/channels/fib */}
+          {/* Fill Color (Paint bucket + color bar underline) */}
           {hasShapeFill && (
             <ColorPickerPopover
               compact
+              iconVariant="fill"
               ariaLabel="Fill color"
               value={selectedDrawing.fillColor ?? selectedDrawing.color}
               opacity={selectedDrawing.fillOpacity ?? 15}
@@ -3287,64 +4777,111 @@ export const DrawingOverlayCanvas: React.FC<DrawingOverlayCanvasProps> = ({
             />
           )}
 
-          {/* Visual SVG Line Thickness & Style Pickers */}
+          {/* Text Color ('T' + color bar underline) */}
+          <ColorPickerPopover
+            compact
+            iconVariant="text"
+            ariaLabel="Text color"
+            value={selectedDrawing.textColor ?? '#ffffff'}
+            onChange={(textColor) => onUpdateDrawing({ ...selectedDrawing, textColor })}
+          />
+
+          {/* Visual Line Thickness ("— 1px") & Style Pickers */}
           {selectedDrawing.type !== 'text' &&
             selectedDrawing.type !== 'callout' &&
             selectedDrawing.type !== 'emoji' && (
               <>
                 <StrokeWidthPicker
                   compact
-                  value={selectedDrawing.lineWidth ?? 1.5}
-                  onChange={(lineWidth) => onUpdateDrawing({ ...selectedDrawing, lineWidth })}
+                  showCompactLabel
+                  allowWide
+                  value={selectedDrawing.borderWidth ?? selectedDrawing.lineWidth ?? 1.5}
+                  onChange={(lineWidth) =>
+                    onUpdateDrawing({
+                      ...selectedDrawing,
+                      lineWidth,
+                      borderWidth: lineWidth,
+                    })
+                  }
                 />
                 <StrokeStylePicker
                   compact
-                  value={selectedDrawing.lineStyle ?? 'solid'}
-                  onChange={(lineStyle) => onUpdateDrawing({ ...selectedDrawing, lineStyle })}
+                  value={selectedDrawing.borderStyle ?? selectedDrawing.lineStyle ?? 'solid'}
+                  onChange={(lineStyle) =>
+                    onUpdateDrawing({
+                      ...selectedDrawing,
+                      lineStyle,
+                      borderStyle: lineStyle,
+                    })
+                  }
                 />
               </>
             )}
 
           {(selectedDrawing.type === 'text' || selectedDrawing.type === 'callout') && (
-            <>
-              <div className="h-4 w-px bg-[var(--border-subtle)] mx-0.5 shrink-0" />
-              <button
-                type="button"
-                title="Edit text"
-                aria-label="Edit text"
-                onClick={() => {
-                  const x = timeToX(selectedDrawing.p1.time) ?? 80;
-                  const y = priceToY(selectedDrawing.p1.price) ?? 80;
-                  setEditingTextId(selectedDrawing.id);
-                  setTextValue(selectedDrawing.text);
-                  setTextModal({
-                    x,
-                    y,
-                    p1: selectedDrawing.p1,
-                    p2: selectedDrawing.p2,
-                    mode: selectedDrawing.type,
-                    editId: selectedDrawing.id,
-                  });
-                }}
-                className="w-6 h-6 rounded-[5px] flex items-center justify-center text-[var(--text-secondary)] hover:text-[var(--text-primary)] hover:bg-[var(--bg-hover)] cursor-pointer"
-              >
-                <Edit3 className="w-3.5 h-3.5" />
-              </button>
-            </>
+            <button
+              type="button"
+              title="Edit text"
+              aria-label="Edit text"
+              onClick={() => {
+                const x = timeToX(selectedDrawing.p1.time) ?? 80;
+                const y = priceToY(selectedDrawing.p1.price) ?? 80;
+                setEditingTextId(selectedDrawing.id);
+                setTextValue(selectedDrawing.text);
+                setTextModal({
+                  x,
+                  y,
+                  p1: selectedDrawing.p1,
+                  p2: selectedDrawing.p2,
+                  mode: selectedDrawing.type,
+                  editId: selectedDrawing.id,
+                });
+              }}
+              className="w-7 h-7 rounded-[6px] flex items-center justify-center text-[var(--text-secondary)] hover:text-[var(--text-primary)] hover:bg-[var(--bg-hover)] cursor-pointer"
+            >
+              <Edit3 className="w-3.5 h-3.5" />
+            </button>
           )}
 
           <div className="h-4 w-px bg-[var(--border-subtle)] mx-0.5 shrink-0" />
 
-          {/* Settings Gear */}
+          {/* Hexagonal Settings Gear */}
           <button
             type="button"
             title="Settings..."
             aria-label="Drawing properties"
             onClick={() => setObjectModalId(selectedDrawing.id)}
-            className="w-6 h-6 rounded-[5px] flex items-center justify-center text-[var(--text-secondary)] hover:text-[var(--text-primary)] hover:bg-[var(--bg-hover)] cursor-pointer"
+            className="w-7 h-7 rounded-[6px] flex items-center justify-center text-[var(--text-secondary)] hover:text-[var(--text-primary)] hover:bg-[var(--bg-hover)] cursor-pointer"
           >
-            <Settings className="w-3.5 h-3.5" />
+            <svg width="16" height="16" viewBox="0 0 18 18" fill="none" stroke="currentColor" strokeWidth="1.4" strokeLinejoin="round">
+              <path d="M9 2.2l5.8 3.4v6.8L9 15.8l-5.8-3.4V5.6L9 2.2z" />
+              <circle cx="9" cy="9" r="2.2" />
+            </svg>
           </button>
+
+          {/* Add Alert at Drawing Price (Clock + Plus icon matching screenshot) */}
+          {onQuickAlertAtPrice && (
+            <button
+              type="button"
+              title="Add alert on drawing"
+              aria-label="Add alert on drawing"
+              onClick={() => {
+                const anchorPrice =
+                  'entry' in selectedDrawing
+                    ? selectedDrawing.entry.price
+                    : 'p1' in selectedDrawing
+                    ? selectedDrawing.p1.price
+                    : candles[candles.length - 1]?.close ?? 0;
+                onQuickAlertAtPrice(anchorPrice);
+              }}
+              className="w-7 h-7 rounded-[6px] flex items-center justify-center text-[var(--text-secondary)] hover:text-[var(--text-primary)] hover:bg-[var(--bg-hover)] cursor-pointer"
+            >
+              <svg width="16" height="16" viewBox="0 0 18 18" fill="none" stroke="currentColor" strokeWidth="1.4" strokeLinecap="round">
+                <circle cx="8.5" cy="9.5" r="5.5" />
+                <path d="M8.5 6.8v2.9l1.8 1.2M4 3.5L2.5 5M13 3.5L14.5 5M14.5 11.5v4M12.5 13.5h4" />
+              </svg>
+            </button>
+          )}
 
           {/* Lock Toggle */}
           <button
@@ -3354,7 +4891,7 @@ export const DrawingOverlayCanvas: React.FC<DrawingOverlayCanvasProps> = ({
             onClick={() =>
               onUpdateDrawing({ ...selectedDrawing, locked: !selectedDrawing.locked })
             }
-            className={`w-6 h-6 rounded-[5px] flex items-center justify-center cursor-pointer transition-colors ${
+            className={`w-7 h-7 rounded-[6px] flex items-center justify-center cursor-pointer transition-colors ${
               selectedDrawing.locked
                 ? 'bg-[#f59e0b]/18 text-[#f59e0b]'
                 : 'text-[var(--text-secondary)] hover:text-[var(--text-primary)] hover:bg-[var(--bg-hover)]'
@@ -3377,7 +4914,7 @@ export const DrawingOverlayCanvas: React.FC<DrawingOverlayCanvasProps> = ({
                 onRemoveDrawing(selectedDrawing.id);
                 setSelectedDrawingId(null);
               }}
-              className="w-6 h-6 rounded-[5px] flex items-center justify-center text-[var(--text-secondary)] hover:text-[var(--color-bear)] hover:bg-[var(--color-bear)]/15 cursor-pointer"
+              className="w-7 h-7 rounded-[6px] flex items-center justify-center text-[var(--text-secondary)] hover:text-[var(--color-bear)] hover:bg-[var(--color-bear)]/15 cursor-pointer"
             >
               <Trash2 className="w-3.5 h-3.5" />
             </button>
@@ -3390,7 +4927,7 @@ export const DrawingOverlayCanvas: React.FC<DrawingOverlayCanvasProps> = ({
               title="More options"
               aria-label="More drawing actions"
               onClick={() => setBarMoreOpen((v) => !v)}
-              className={`w-6 h-6 rounded-[5px] flex items-center justify-center cursor-pointer transition-colors ${
+              className={`w-7 h-7 rounded-[6px] flex items-center justify-center cursor-pointer transition-colors ${
                 barMoreOpen
                   ? 'bg-[var(--color-accent-soft)] text-[var(--color-accent)]'
                   : 'text-[var(--text-secondary)] hover:text-[var(--text-primary)] hover:bg-[var(--bg-hover)]'
@@ -3448,10 +4985,16 @@ export const DrawingOverlayCanvas: React.FC<DrawingOverlayCanvasProps> = ({
             title="Deselect"
             aria-label="Deselect drawing"
             onClick={() => setSelectedDrawingId(null)}
-            className="w-5 h-6 rounded-[5px] flex items-center justify-center text-[var(--text-muted)] hover:text-[var(--text-primary)] cursor-pointer"
+            className="w-5 h-7 rounded-[6px] flex items-center justify-center text-[var(--text-muted)] hover:text-[var(--text-primary)] cursor-pointer"
           >
             <X className="w-3 h-3" />
           </button>
+        </div>
+      )}
+
+      {modifierBadge && (
+        <div className="gebeya-drawing-ui glass-menu pointer-events-none absolute top-11 left-1/2 -translate-x-1/2 z-30 px-2.5 py-1 rounded-[var(--radius-sm)] text-[11px] font-mono-num font-semibold text-[var(--color-accent)] border border-[var(--color-accent)]/40 whitespace-nowrap">
+          {modifierBadge}
         </div>
       )}
 
@@ -3472,6 +5015,7 @@ export const DrawingOverlayCanvas: React.FC<DrawingOverlayCanvasProps> = ({
                   createdInterval: timeframe,
                 });
                 setDraftPoints([]);
+                setModifierBadge(null);
                 finishPlacement();
               }}
               className="px-2 py-0.5 rounded bg-[var(--color-accent)] text-white text-[11px] font-medium cursor-pointer"
@@ -3484,6 +5028,7 @@ export const DrawingOverlayCanvas: React.FC<DrawingOverlayCanvasProps> = ({
             onClick={() => {
               setDraftPoints([]);
               setMeasureBox(null);
+              setModifierBadge(null);
               onSetDrawingTool('crosshair');
             }}
             className="text-[var(--text-muted)] hover:text-[var(--text-primary)] cursor-pointer"
@@ -3586,11 +5131,153 @@ export const DrawingOverlayCanvas: React.FC<DrawingOverlayCanvasProps> = ({
         />
       )}
 
+      {/* Live Trendline Angle / Bar Count / Bracket Drag HUD */}
+      {hudInfo && (
+        <div
+          style={{
+            left: Math.max(8, Math.min(hostW - 220, hudInfo.x)),
+            top: Math.max(8, Math.min(hostH - 36, hudInfo.y)),
+          }}
+          className="gebeya-drawing-ui pointer-events-none absolute z-30 px-2 py-1 rounded-[var(--radius-sm)] bg-[#131722]/95 border border-[var(--border-default)] text-[11px] font-mono-num text-white whitespace-nowrap shadow-sm"
+        >
+          {hudInfo.text}
+        </div>
+      )}
+
+      {/* Price Scale Hover "+" Quick-Add Button */}
+      {chartSettings.showPlusButton && isSelectionTool(drawingTool) && axisHover && !axisMenu && (
+        <button
+          type="button"
+          title={`Quick action @ ${axisHover.price.toFixed(candles.length > 0 ? precisionFor(candles[candles.length - 1].close) : 2)}`}
+          onPointerDown={(e) => {
+            e.stopPropagation();
+            e.preventDefault();
+            setAxisMenu({ x: axisHover.x, y: axisHover.y, price: axisHover.price });
+          }}
+          style={{ left: axisHover.x, top: axisHover.y }}
+          className="gebeya-drawing-ui pointer-events-auto absolute z-30 w-5 h-5 rounded-[4px] bg-[var(--color-accent)] text-white flex items-center justify-center shadow-sm hover:brightness-110 cursor-pointer"
+        >
+          <Plus className="w-3.5 h-3.5" />
+        </button>
+      )}
+
+      {axisMenu && (
+        <div
+          ref={axisMenuRef}
+          onPointerDown={(e) => e.stopPropagation()}
+          style={{
+            left: Math.max(10, Math.min(hostW - 225, axisMenu.x - 190)),
+            top: Math.max(10, Math.min(hostH - 190, axisMenu.y)),
+          }}
+          className="gebeya-drawing-ui glass-menu pointer-events-auto absolute z-40 w-52 rounded-[var(--radius-md)] py-1.5 text-[12px]"
+        >
+          {(() => {
+            const prec = candles.length > 0 ? precisionFor(candles[candles.length - 1].close) : 2;
+            const lastClose = candles[candles.length - 1]?.close ?? axisMenu.price;
+            const pStr = axisMenu.price.toFixed(prec);
+            const isBuyLimit = axisMenu.price <= lastClose;
+            const isSellLimit = axisMenu.price >= lastClose;
+            return (
+              <>
+                <div className="px-3 py-1 text-[10.5px] font-mono-num text-[var(--text-muted)] border-b border-[var(--border-subtle)] mb-1">
+                  Action @ {pStr}
+                </div>
+                <button
+                  type="button"
+                  onClick={() => {
+                    onQuickAlertAtPrice?.(axisMenu.price);
+                    setAxisMenu(null);
+                  }}
+                  className="w-full px-3 py-1.5 text-left hover:bg-[var(--bg-hover)] text-[var(--text-primary)] cursor-pointer flex items-center justify-between"
+                >
+                  <span>Add Alert</span>
+                  <span className="font-mono-num text-[11px] text-[#f59e0b]">{pStr}</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    placePendingOrder({
+                      id: `ord-${Date.now()}`,
+                      symbolId,
+                      side: 'long',
+                      orderType: isBuyLimit ? 'limit' : 'stop',
+                      size: 1,
+                      limitPrice: axisMenu.price,
+                      stopPrice: !isBuyLimit ? axisMenu.price : undefined,
+                      createdAt: Date.now(),
+                      status: 'working',
+                    });
+                    setAxisMenu(null);
+                  }}
+                  className="w-full px-3 py-1.5 text-left hover:bg-[var(--bg-hover)] text-[var(--color-bull)] cursor-pointer flex items-center justify-between"
+                >
+                  <span>{isBuyLimit ? 'Buy Limit' : 'Buy Stop'}</span>
+                  <span className="font-mono-num text-[11px]">{pStr}</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    placePendingOrder({
+                      id: `ord-${Date.now()}`,
+                      symbolId,
+                      side: 'short',
+                      orderType: isSellLimit ? 'limit' : 'stop',
+                      size: 1,
+                      limitPrice: axisMenu.price,
+                      stopPrice: !isSellLimit ? axisMenu.price : undefined,
+                      createdAt: Date.now(),
+                      status: 'working',
+                    });
+                    setAxisMenu(null);
+                  }}
+                  className="w-full px-3 py-1.5 text-left hover:bg-[var(--bg-hover)] text-[var(--color-bear)] cursor-pointer flex items-center justify-between"
+                >
+                  <span>{isSellLimit ? 'Sell Limit' : 'Sell Stop'}</span>
+                  <span className="font-mono-num text-[11px]">{pStr}</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    const t = candles[candles.length - 1]?.time ?? Math.floor(Date.now() / 1000);
+                    onAddDrawing({
+                      id: `hline-${Date.now()}`,
+                      type: 'hline',
+                      p1: { time: t, price: axisMenu.price },
+                      color: '#2962ff',
+                      lineWidth: 1.5,
+                      lineStyle: 'dashed',
+                      createdInterval: timeframe,
+                    });
+                    setAxisMenu(null);
+                  }}
+                  className="w-full px-3 py-1.5 text-left hover:bg-[var(--bg-hover)] text-[var(--text-primary)] cursor-pointer"
+                >
+                  Draw Horizontal Line
+                </button>
+                {onOpenOrderTicketAtPrice && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      onOpenOrderTicketAtPrice(axisMenu.price);
+                      setAxisMenu(null);
+                    }}
+                    className="w-full px-3 py-1.5 text-left hover:bg-[var(--bg-hover)] text-[var(--color-accent)] border-t border-[var(--border-subtle)] mt-1 pt-1.5 cursor-pointer font-medium"
+                  >
+                    Order Ticket @ {pStr}...
+                  </button>
+                )}
+              </>
+            );
+          })()}
+        </div>
+      )}
+
       {objectModalDrawing && (
         <DrawingObjectModal
           drawing={objectModalDrawing}
           symbolId={symbolId}
           currentTimeframe={timeframe}
+          candles={candles}
           onClose={() => setObjectModalId(null)}
         />
       )}

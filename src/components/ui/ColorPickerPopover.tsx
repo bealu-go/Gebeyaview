@@ -31,6 +31,7 @@ interface ColorPickerPopoverProps {
   compact?: boolean;
   opacity?: number;
   onOpacityChange?: (opacity: number) => void;
+  iconVariant?: 'swatch' | 'stroke' | 'fill' | 'text';
 }
 
 export const ColorPickerPopover: React.FC<ColorPickerPopoverProps> = ({
@@ -42,6 +43,7 @@ export const ColorPickerPopover: React.FC<ColorPickerPopoverProps> = ({
   compact = false,
   opacity,
   onOpacityChange,
+  iconVariant = 'swatch',
 }) => {
   const [open, setOpen] = useState(false);
   const [hexDraft, setHexDraft] = useState(value || fallbackColor);
@@ -109,36 +111,71 @@ export const ColorPickerPopover: React.FC<ColorPickerPopoverProps> = ({
 
   return (
     <>
-      <button
-        ref={btnRef}
-        type="button"
-        aria-label={ariaLabel}
-        title={ariaLabel}
-        onClick={() => setOpen((v) => !v)}
-        className={`${
-          compact ? 'w-6 h-6' : 'w-7 h-7'
-        } rounded-[6px] border cursor-pointer shrink-0 transition-all relative overflow-hidden ${
-          open
-            ? 'border-[var(--color-accent)] ring-2 ring-[var(--color-accent)]/45'
-            : 'border-[var(--border-strong)] hover:border-[var(--text-secondary)]'
-        }`}
-        style={{
-          backgroundImage:
-            'linear-gradient(45deg, rgba(128,128,128,0.22) 25%, transparent 25%), linear-gradient(-45deg, rgba(128,128,128,0.22) 25%, transparent 25%), linear-gradient(45deg, transparent 75%, rgba(128,128,128,0.22) 75%), linear-gradient(-45deg, transparent 75%, rgba(128,128,128,0.22) 75%)',
-          backgroundSize: '8px 8px',
-          backgroundPosition: '0 0, 0 4px, 4px -4px, -4px 0',
-        }}
-      >
-        <span
-          className="absolute inset-0"
-          style={{ backgroundColor: effectiveColor, opacity: opacityFrac }}
-        />
-        {allowAuto && !value && (
-          <span className="absolute inset-0 flex items-center justify-center text-[9px] font-bold text-white bg-black/35">
-            A
-          </span>
-        )}
-      </button>
+      {iconVariant === 'swatch' ? (
+        <button
+          ref={btnRef}
+          type="button"
+          aria-label={ariaLabel}
+          title={ariaLabel}
+          onClick={() => setOpen((v) => !v)}
+          className={`${
+            compact ? 'w-6 h-6' : 'w-7 h-7'
+          } rounded-[6px] border cursor-pointer shrink-0 transition-all relative overflow-hidden ${
+            open
+              ? 'border-[var(--color-accent)] ring-2 ring-[var(--color-accent)]/45'
+              : 'border-[var(--border-strong)] hover:border-[var(--text-secondary)]'
+          }`}
+          style={{
+            backgroundImage:
+              'linear-gradient(45deg, rgba(128,128,128,0.22) 25%, transparent 25%), linear-gradient(-45deg, rgba(128,128,128,0.22) 25%, transparent 25%), linear-gradient(45deg, transparent 75%, rgba(128,128,128,0.22) 75%), linear-gradient(-45deg, transparent 75%, rgba(128,128,128,0.22) 75%)',
+            backgroundSize: '8px 8px',
+            backgroundPosition: '0 0, 0 4px, 4px -4px, -4px 0',
+          }}
+        >
+          <span
+            className="absolute inset-0"
+            style={{ backgroundColor: effectiveColor, opacity: opacityFrac }}
+          />
+          {allowAuto && !value && (
+            <span className="absolute inset-0 flex items-center justify-center text-[9px] font-bold text-white bg-black/35">
+              A
+            </span>
+          )}
+        </button>
+      ) : (
+        <button
+          ref={btnRef}
+          type="button"
+          aria-label={ariaLabel}
+          title={ariaLabel}
+          onClick={() => setOpen((v) => !v)}
+          className={`w-7 h-7 rounded-[6px] flex flex-col items-center justify-center gap-[2px] cursor-pointer shrink-0 transition-colors ${
+            open
+              ? 'bg-[var(--color-accent-soft)] text-[var(--color-accent)]'
+              : 'text-[var(--text-primary)] hover:bg-[var(--bg-hover)]'
+          }`}
+        >
+          {iconVariant === 'stroke' && (
+            <svg viewBox="0 0 16 14" fill="none" stroke="currentColor" strokeWidth="1.3" strokeLinecap="round" strokeLinejoin="round" className="w-3.5 h-3">
+              <path d="M10.8 1.6l2.4 2.4-7.4 7.4-3 .6.6-3z" />
+            </svg>
+          )}
+          {iconVariant === 'fill' && (
+            <svg viewBox="0 0 16 14" fill="none" stroke="currentColor" strokeWidth="1.3" strokeLinecap="round" strokeLinejoin="round" className="w-3.5 h-3">
+              <path d="M3.2 7.5L8 2.7l4.6 4.6-4.8 4.8z" />
+              <path d="M5.5 2l2.5 2.5" />
+              <path d="M13.5 9.6c.7.9.9 1.6.9 2.1a1.2 1.2 0 0 1-2.4 0c0-.5.2-1.2.9-2.1z" fill="currentColor" stroke="none" />
+            </svg>
+          )}
+          {iconVariant === 'text' && (
+            <span className="text-[12.5px] font-serif font-semibold leading-none tracking-tight">T</span>
+          )}
+          <span
+            className="w-4 h-[2.5px] rounded-full border border-white/15"
+            style={{ backgroundColor: effectiveColor, opacity: Math.max(0.25, opacityFrac) }}
+          />
+        </button>
+      )}
 
       {open && (
         <div

@@ -75,7 +75,7 @@ export const FloatingFavoritesBar: React.FC = () => {
       role="toolbar"
       aria-label="Favorite drawing tools"
       style={{ left: clampedPos.x, top: clampedPos.y }}
-      className="fixed z-30 hidden sm:flex items-center gap-0.5 px-1 py-1 rounded-[var(--radius-md)] glass-menu select-none"
+      className="fixed z-30 flex items-center gap-0.5 px-1.5 py-1 rounded-[10px] glass-menu select-none max-w-[calc(100vw-60px)] overflow-x-auto no-scrollbar"
     >
       <div
         role="button"

@@ -28,6 +28,7 @@ interface ChartContextMenuProps {
   onPasteAtChart: () => void;
   onAddAlert: (price: number) => void;
   onQuickOrder: (side: 'long' | 'short', price: number, size?: number, orderLabel?: string) => void;
+  onOpenOrderTicket?: (price: number) => void;
   onOpenObjectTree: () => void;
   onOpenSettings: () => void;
 }
@@ -45,6 +46,7 @@ export const ChartContextMenu: React.FC<ChartContextMenuProps> = ({
   onPasteAtChart,
   onAddAlert,
   onQuickOrder,
+  onOpenOrderTicket,
   onOpenObjectTree,
   onOpenSettings,
 }) => {
@@ -210,13 +212,20 @@ export const ChartContextMenu: React.FC<ChartContextMenuProps> = ({
 
       <button
         type="button"
-        onClick={() => setOrderTicketOpen((v) => !v)}
+        onClick={() => {
+          if (onOpenOrderTicket) {
+            onOpenOrderTicket(price);
+            onClose();
+          } else {
+            setOrderTicketOpen((v) => !v);
+          }
+        }}
         className={itemCls}
       >
         <span className="flex items-center gap-2.5 truncate">
           <PlusCircle className="w-3.5 h-3.5 text-[var(--text-secondary)] shrink-0" />
           <span className="truncate">
-            Add order on {symbolLabel} at {formattedPrice}...
+            Order Ticket on {symbolLabel} at {formattedPrice}...
           </span>
         </span>
         <span className={kbdCls}>Shift + T</span>

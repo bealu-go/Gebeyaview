@@ -12,6 +12,7 @@ import {
 import { TIMEFRAMES } from '../../data/catalog';
 import { useTerminalStore } from '../../store/useTerminalStore';
 import {
+  Candle,
   ChartDrawing,
   DrawingStyleProps,
   MarkerEndStyle,
@@ -27,6 +28,7 @@ interface DrawingObjectModalProps {
   drawing: ChartDrawing;
   symbolId: string;
   currentTimeframe: Timeframe;
+  candles?: Candle[];
   onClose: () => void;
 }
 
@@ -68,6 +70,7 @@ export const DrawingObjectModal: React.FC<DrawingObjectModalProps> = ({
   drawing,
   symbolId,
   currentTimeframe,
+  candles = [],
   onClose,
 }) => {
   const {
@@ -76,7 +79,30 @@ export const DrawingObjectModal: React.FC<DrawingObjectModalProps> = ({
     drawingTemplates,
     saveDrawingTemplate,
     deleteDrawingTemplate,
+    drawingFoldersBySymbol,
+    assignDrawingFolder,
   } = useTerminalStore();
+
+  const folders = drawingFoldersBySymbol[symbolId] ?? [];
+
+  const findNearestBarIndex = (epochSec: number): number => {
+    if (candles.length === 0) return 0;
+    let bestIdx = 0;
+    let minD = Math.abs(candles[0].time - epochSec);
+    for (let i = 1; i < candles.length; i++) {
+      const d = Math.abs(candles[i].time - epochSec);
+      if (d < minD) {
+        minD = d;
+        bestIdx = i;
+      }
+    }
+    return bestIdx;
+  };
+
+  const findNearestCandle = (epochSec: number): Candle | null => {
+    if (candles.length === 0) return null;
+    return candles[findNearestBarIndex(epochSec)] ?? null;
+  };
 
   const [tab, setTab] = useState<ObjTab>('style');
   const [tplOpen, setTplOpen] = useState(false);
@@ -157,6 +183,7 @@ export const DrawingObjectModal: React.FC<DrawingObjectModalProps> = ({
     labelBgVisible: d.labelBgVisible,
     labelBgColor: d.labelBgColor,
     labelBgOpacity: d.labelBgOpacity,
+    label: d.label,
     showStats: d.showStats,
   });
 
@@ -330,6 +357,7 @@ export const DrawingObjectModal: React.FC<DrawingObjectModalProps> = ({
                 {!isTextOnly && (
                   <PropRow label="Thickness & Line style">
                     <StrokeWidthPicker
+                      allowWide
                       value={drawing.lineWidth ?? 1.5}
                       onChange={(lineWidth) => patch({ lineWidth })}
                     />
@@ -430,9 +458,15 @@ export const DrawingObjectModal: React.FC<DrawingObjectModalProps> = ({
                       onChange={(borderColor) => patch({ borderColor })}
                     />
                     <StrokeWidthPicker
+                      allowWide
                       ariaLabel="Border thickness"
                       value={drawing.borderWidth ?? drawing.lineWidth ?? 1.5}
                       onChange={(borderWidth) => patch({ borderWidth })}
+                    />
+                    <StrokeStylePicker
+                      ariaLabel="Border line style"
+                      value={drawing.borderStyle ?? drawing.lineStyle ?? 'solid'}
+                      onChange={(borderStyle) => patch({ borderStyle })}
                     />
                   </PropRow>
                 </div>
@@ -474,11 +508,10 @@ export const DrawingObjectModal: React.FC<DrawingObjectModalProps> = ({
                   />
                 ) : (
                   <input
-                    value={'label' in drawing ? drawing.label ?? '' : ''}
-                    disabled={!('label' in drawing || drawing.type === 'hline' || drawing.type === 'trendline')}
-                    onChange={(e) => patch({ label: e.target.value } as Partial<ChartDrawing>)}
-                    placeholder="Optional line label..."
-                    className="w-full h-9 px-3 rounded-[var(--radius-sm)] bg-[var(--bg-input)] border border-[var(--border-default)] text-[13px] text-[var(--text-primary)] focus:outline-none focus:border-[var(--color-accent)] disabled:opacity-50"
+                    value={drawing.label ?? ''}
+                    onChange={(e) => patch({ label: e.target.value })}
+                    placeholder="Optional drawing / shape label..."
+                    className="w-full h-9 px-3 rounded-[var(--radius-sm)] bg-[var(--bg-input)] border border-[var(--border-default)] text-[13px] text-[var(--text-primary)] focus:outline-none focus:border-[var(--color-accent)]"
                   />
                 )}
               </div>
@@ -581,77 +614,163 @@ export const DrawingObjectModal: React.FC<DrawingObjectModalProps> = ({
             <div className="space-y-3 pb-2">
               <SectionHeading>Anchor Coordinates</SectionHeading>
               {'p1' in drawing && (
-                <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
-                  <label className="space-y-1">
-                    <span className="text-[12px] text-[var(--text-secondary)]">Price #1</span>
-                    <input
-                      type="number"
-                      step="any"
-                      value={drawing.p1.price}
-                      onChange={(e) =>
-                        patch({
-                          p1: { ...drawing.p1, price: Number(e.target.value) || 0 },
-                        })
-                      }
-                      className="w-full h-9 px-2.5 rounded-[var(--radius-sm)] bg-[var(--bg-input)] border border-[var(--border-default)] font-mono-num text-[13px] focus:outline-none focus:border-[var(--color-accent)]"
-                    />
-                  </label>
-                  <label className="space-y-1">
-                    <span className="text-[12px] text-[var(--text-secondary)]">Date / Time #1</span>
-                    <input
-                      type="datetime-local"
-                      value={epochToLocalInput(drawing.p1.time)}
-                      onChange={(e) =>
-                        patch({
-                          p1: {
-                            ...drawing.p1,
-                            time: localInputToEpoch(e.target.value, drawing.p1.time),
-                          },
-                        })
-                      }
-                      className="w-full h-9 px-2.5 rounded-[var(--radius-sm)] bg-[var(--bg-input)] border border-[var(--border-default)] font-mono-num text-[12.5px] focus:outline-none focus:border-[var(--color-accent)]"
-                    />
-                  </label>
+                <div className="space-y-1.5">
+                  <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
+                    <label className="space-y-1">
+                      <span className="text-[12px] text-[var(--text-secondary)]">Price #1</span>
+                      <input
+                        type="number"
+                        step="any"
+                        value={drawing.p1.price}
+                        onChange={(e) =>
+                          patch({
+                            p1: { ...drawing.p1, price: Number(e.target.value) || 0 },
+                          })
+                        }
+                        className="w-full h-9 px-2.5 rounded-[var(--radius-sm)] bg-[var(--bg-input)] border border-[var(--border-default)] font-mono-num text-[13px] focus:outline-none focus:border-[var(--color-accent)]"
+                      />
+                    </label>
+                    <label className="space-y-1">
+                      <span className="text-[12px] text-[var(--text-secondary)]">Date / Time #1</span>
+                      <input
+                        type="datetime-local"
+                        value={epochToLocalInput(drawing.p1.time)}
+                        onChange={(e) =>
+                          patch({
+                            p1: {
+                              ...drawing.p1,
+                              time: localInputToEpoch(e.target.value, drawing.p1.time),
+                            },
+                          })
+                        }
+                        className="w-full h-9 px-2 rounded-[var(--radius-sm)] bg-[var(--bg-input)] border border-[var(--border-default)] font-mono-num text-[12px] focus:outline-none focus:border-[var(--color-accent)]"
+                      />
+                    </label>
+                    {candles.length > 0 && (
+                      <label className="space-y-1">
+                        <span className="text-[12px] text-[var(--text-secondary)]">Bar Index #1</span>
+                        <input
+                          type="number"
+                          min={0}
+                          max={candles.length - 1}
+                          value={findNearestBarIndex(drawing.p1.time)}
+                          onChange={(e) => {
+                            const idx = Math.max(0, Math.min(candles.length - 1, Math.round(Number(e.target.value) || 0)));
+                            patch({ p1: { ...drawing.p1, time: candles[idx].time } });
+                          }}
+                          className="w-full h-9 px-2.5 rounded-[var(--radius-sm)] bg-[var(--bg-input)] border border-[var(--border-default)] font-mono-num text-[13px] focus:outline-none focus:border-[var(--color-accent)]"
+                        />
+                      </label>
+                    )}
+                  </div>
+                  {candles.length > 0 && (
+                    <div className="flex items-center gap-2 text-[11px]">
+                      <span className="text-[var(--text-muted)]">Snap #1:</span>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          const c = findNearestCandle(drawing.p1.time);
+                          if (c) patch({ p1: { time: c.time, price: c.high } });
+                        }}
+                        className="px-2 py-0.5 rounded bg-[var(--bg-elevated)] border border-[var(--border-subtle)] text-[var(--color-bull)] hover:bg-[var(--bg-hover)] cursor-pointer"
+                      >
+                        Bar High
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          const c = findNearestCandle(drawing.p1.time);
+                          if (c) patch({ p1: { time: c.time, price: c.low } });
+                        }}
+                        className="px-2 py-0.5 rounded bg-[var(--bg-elevated)] border border-[var(--border-subtle)] text-[var(--color-bear)] hover:bg-[var(--bg-hover)] cursor-pointer"
+                      >
+                        Bar Low
+                      </button>
+                    </div>
+                  )}
                 </div>
               )}
 
               {'p2' in drawing && drawing.p2 && (
-                <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
-                  <label className="space-y-1">
-                    <span className="text-[12px] text-[var(--text-secondary)]">Price #2</span>
-                    <input
-                      type="number"
-                      step="any"
-                      value={drawing.p2.price}
-                      onChange={(e) =>
-                        patch({
-                          p2: { ...drawing.p2!, price: Number(e.target.value) || 0 },
-                        })
-                      }
-                      className="w-full h-9 px-2.5 rounded-[var(--radius-sm)] bg-[var(--bg-input)] border border-[var(--border-default)] font-mono-num text-[13px] focus:outline-none focus:border-[var(--color-accent)]"
-                    />
-                  </label>
-                  <label className="space-y-1">
-                    <span className="text-[12px] text-[var(--text-secondary)]">Date / Time #2</span>
-                    <input
-                      type="datetime-local"
-                      value={epochToLocalInput(drawing.p2.time)}
-                      onChange={(e) =>
-                        patch({
-                          p2: {
-                            ...drawing.p2!,
-                            time: localInputToEpoch(e.target.value, drawing.p2!.time),
-                          },
-                        })
-                      }
-                      className="w-full h-9 px-2.5 rounded-[var(--radius-sm)] bg-[var(--bg-input)] border border-[var(--border-default)] font-mono-num text-[12.5px] focus:outline-none focus:border-[var(--color-accent)]"
-                    />
-                  </label>
+                <div className="space-y-1.5">
+                  <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
+                    <label className="space-y-1">
+                      <span className="text-[12px] text-[var(--text-secondary)]">Price #2</span>
+                      <input
+                        type="number"
+                        step="any"
+                        value={drawing.p2.price}
+                        onChange={(e) =>
+                          patch({
+                            p2: { ...drawing.p2!, price: Number(e.target.value) || 0 },
+                          })
+                        }
+                        className="w-full h-9 px-2.5 rounded-[var(--radius-sm)] bg-[var(--bg-input)] border border-[var(--border-default)] font-mono-num text-[13px] focus:outline-none focus:border-[var(--color-accent)]"
+                      />
+                    </label>
+                    <label className="space-y-1">
+                      <span className="text-[12px] text-[var(--text-secondary)]">Date / Time #2</span>
+                      <input
+                        type="datetime-local"
+                        value={epochToLocalInput(drawing.p2.time)}
+                        onChange={(e) =>
+                          patch({
+                            p2: {
+                              ...drawing.p2!,
+                              time: localInputToEpoch(e.target.value, drawing.p2!.time),
+                            },
+                          })
+                        }
+                        className="w-full h-9 px-2 rounded-[var(--radius-sm)] bg-[var(--bg-input)] border border-[var(--border-default)] font-mono-num text-[12px] focus:outline-none focus:border-[var(--color-accent)]"
+                      />
+                    </label>
+                    {candles.length > 0 && (
+                      <label className="space-y-1">
+                        <span className="text-[12px] text-[var(--text-secondary)]">Bar Index #2</span>
+                        <input
+                          type="number"
+                          min={0}
+                          max={candles.length - 1}
+                          value={findNearestBarIndex(drawing.p2.time)}
+                          onChange={(e) => {
+                            const idx = Math.max(0, Math.min(candles.length - 1, Math.round(Number(e.target.value) || 0)));
+                            patch({ p2: { ...drawing.p2!, time: candles[idx].time } });
+                          }}
+                          className="w-full h-9 px-2.5 rounded-[var(--radius-sm)] bg-[var(--bg-input)] border border-[var(--border-default)] font-mono-num text-[13px] focus:outline-none focus:border-[var(--color-accent)]"
+                        />
+                      </label>
+                    )}
+                  </div>
+                  {candles.length > 0 && (
+                    <div className="flex items-center gap-2 text-[11px]">
+                      <span className="text-[var(--text-muted)]">Snap #2:</span>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          const c = findNearestCandle(drawing.p2!.time);
+                          if (c) patch({ p2: { time: c.time, price: c.high } });
+                        }}
+                        className="px-2 py-0.5 rounded bg-[var(--bg-elevated)] border border-[var(--border-subtle)] text-[var(--color-bull)] hover:bg-[var(--bg-hover)] cursor-pointer"
+                      >
+                        Bar High
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          const c = findNearestCandle(drawing.p2!.time);
+                          if (c) patch({ p2: { time: c.time, price: c.low } });
+                        }}
+                        className="px-2 py-0.5 rounded bg-[var(--bg-elevated)] border border-[var(--border-subtle)] text-[var(--color-bear)] hover:bg-[var(--bg-hover)] cursor-pointer"
+                      >
+                        Bar Low
+                      </button>
+                    </div>
+                  )}
                 </div>
               )}
 
               {'p3' in drawing && drawing.p3 && (
-                <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+                <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
                   <label className="space-y-1">
                     <span className="text-[12px] text-[var(--text-secondary)]">Price #3</span>
                     <input
@@ -679,9 +798,25 @@ export const DrawingObjectModal: React.FC<DrawingObjectModalProps> = ({
                           },
                         })
                       }
-                      className="w-full h-9 px-2.5 rounded-[var(--radius-sm)] bg-[var(--bg-input)] border border-[var(--border-default)] font-mono-num text-[12.5px] focus:outline-none focus:border-[var(--color-accent)]"
+                      className="w-full h-9 px-2 rounded-[var(--radius-sm)] bg-[var(--bg-input)] border border-[var(--border-default)] font-mono-num text-[12px] focus:outline-none focus:border-[var(--color-accent)]"
                     />
                   </label>
+                  {candles.length > 0 && (
+                    <label className="space-y-1">
+                      <span className="text-[12px] text-[var(--text-secondary)]">Bar Index #3</span>
+                      <input
+                        type="number"
+                        min={0}
+                        max={candles.length - 1}
+                        value={findNearestBarIndex(drawing.p3.time)}
+                        onChange={(e) => {
+                          const idx = Math.max(0, Math.min(candles.length - 1, Math.round(Number(e.target.value) || 0)));
+                          patch({ p3: { ...drawing.p3, time: candles[idx].time } });
+                        }}
+                        className="w-full h-9 px-2.5 rounded-[var(--radius-sm)] bg-[var(--bg-input)] border border-[var(--border-default)] font-mono-num text-[13px] focus:outline-none focus:border-[var(--color-accent)]"
+                      />
+                    </label>
+                  )}
                 </div>
               )}
 
@@ -763,12 +898,65 @@ export const DrawingObjectModal: React.FC<DrawingObjectModalProps> = ({
               )}
 
               {'points' in drawing && (
-                <div className="text-[12.5px] text-[var(--text-secondary)] bg-[var(--bg-elevated)]/50 rounded-[var(--radius-sm)] p-3">
-                  Poly-point path with{' '}
-                  <span className="font-mono-num font-semibold text-[var(--text-primary)]">
-                    {drawing.points.length}
-                  </span>{' '}
-                  vertices. Drag any vertex handle directly on the chart to reposition.
+                <div className="space-y-2 max-h-60 overflow-y-auto pr-1">
+                  <div className="text-[11.5px] text-[var(--text-muted)]">
+                    Vertices ({drawing.points.length})
+                  </div>
+                  {drawing.points.map((pt, idx) => (
+                    <div
+                      key={idx}
+                      className="grid grid-cols-1 sm:grid-cols-3 gap-2 p-2 rounded-[var(--radius-sm)] bg-[var(--bg-elevated)]/45 border border-[var(--border-subtle)]"
+                    >
+                      <label className="space-y-0.5">
+                        <span className="text-[11px] text-[var(--text-muted)]">Price #{idx + 1}</span>
+                        <input
+                          type="number"
+                          step="any"
+                          value={pt.price}
+                          onChange={(e) => {
+                            const next = [...drawing.points];
+                            next[idx] = { ...pt, price: Number(e.target.value) || 0 };
+                            patch({ points: next });
+                          }}
+                          className="w-full h-8 px-2 rounded-[var(--radius-sm)] bg-[var(--bg-input)] border border-[var(--border-default)] font-mono-num text-[12px] focus:outline-none focus:border-[var(--color-accent)]"
+                        />
+                      </label>
+                      <label className="space-y-0.5">
+                        <span className="text-[11px] text-[var(--text-muted)]">Time #{idx + 1}</span>
+                        <input
+                          type="datetime-local"
+                          value={epochToLocalInput(pt.time)}
+                          onChange={(e) => {
+                            const next = [...drawing.points];
+                            next[idx] = { ...pt, time: localInputToEpoch(e.target.value, pt.time) };
+                            patch({ points: next });
+                          }}
+                          className="w-full h-8 px-1.5 rounded-[var(--radius-sm)] bg-[var(--bg-input)] border border-[var(--border-default)] font-mono-num text-[11px] focus:outline-none focus:border-[var(--color-accent)]"
+                        />
+                      </label>
+                      {candles.length > 0 && (
+                        <label className="space-y-0.5">
+                          <span className="text-[11px] text-[var(--text-muted)]">Bar #{idx + 1}</span>
+                          <input
+                            type="number"
+                            min={0}
+                            max={candles.length - 1}
+                            value={findNearestBarIndex(pt.time)}
+                            onChange={(e) => {
+                              const barIdx = Math.max(
+                                0,
+                                Math.min(candles.length - 1, Math.round(Number(e.target.value) || 0))
+                              );
+                              const next = [...drawing.points];
+                              next[idx] = { ...pt, time: candles[barIdx].time };
+                              patch({ points: next });
+                            }}
+                            className="w-full h-8 px-2 rounded-[var(--radius-sm)] bg-[var(--bg-input)] border border-[var(--border-default)] font-mono-num text-[12px] focus:outline-none focus:border-[var(--color-accent)]"
+                          />
+                        </label>
+                      )}
+                    </div>
+                  ))}
                 </div>
               )}
             </div>
@@ -832,6 +1020,26 @@ export const DrawingObjectModal: React.FC<DrawingObjectModalProps> = ({
                   </div>
                 )}
               </div>
+
+              {folders.length > 0 && (
+                <div className="py-2">
+                  <SectionHeading>Folder Group</SectionHeading>
+                  <PropRow label="Assign to folder">
+                    <Select
+                      aria-label="Drawing folder"
+                      value={drawing.folderId ?? ''}
+                      onValueChange={(v) =>
+                        assignDrawingFolder(symbolId, drawing.id, v || undefined)
+                      }
+                      options={[
+                        { value: '', label: 'Ungrouped' },
+                        ...folders.map((f) => ({ value: f.id, label: f.name })),
+                      ]}
+                      className="w-44"
+                    />
+                  </PropRow>
+                </div>
+              )}
 
               <div className="pt-2">
                 <SectionHeading>Visual Stacking Order</SectionHeading>
