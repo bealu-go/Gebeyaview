@@ -70,7 +70,15 @@ import {
 import { DrawingOverlayCanvas } from './DrawingOverlayCanvas';
 
 const TV_CHART_FONT =
-  "'Plus Jakarta Sans', -apple-system, BlinkMacSystemFont, 'Trebuchet MS', sans-serif";
+  "-apple-system, BlinkMacSystemFont, 'DM Sans', 'Plus Jakarta Sans', sans-serif";
+
+const EMPTY_SCRIPTS: PineScriptItem[] = [];
+const EMPTY_ALERTS: PriceAlert[] = [];
+const EMPTY_POSITIONS: SimulatedPosition[] = [];
+const EMPTY_CUSTOM_EVENTS: CustomChartEvent[] = [];
+const EMPTY_ECONOMIC_EVENTS: ForexFactoryEvent[] = [];
+const EMPTY_REPLAY_TRADES: ReplayTrade[] = [];
+const EMPTY_COMPARE_SYMBOLS: CompareOverlayItem[] = [];
 
 interface LightweightChartCanvasProps {
   symbolId: string;
@@ -231,11 +239,11 @@ export const LightweightChartCanvas: React.FC<LightweightChartCanvasProps> = ({
   indicators,
   indicatorColors,
   asianSessionSettings,
-  scripts = [],
-  alerts = [],
-  positions = [],
-  customEvents = [],
-  economicEvents = [],
+  scripts = EMPTY_SCRIPTS,
+  alerts = EMPTY_ALERTS,
+  positions = EMPTY_POSITIONS,
+  customEvents = EMPTY_CUSTOM_EVENTS,
+  economicEvents = EMPTY_ECONOMIC_EVENTS,
   drawingTool,
   stayInDrawingMode,
   drawings,
@@ -247,7 +255,7 @@ export const LightweightChartCanvas: React.FC<LightweightChartCanvasProps> = ({
   panRequest,
   goToTimeRequest,
   rangeRequest,
-  replayTrades = [],
+  replayTrades = EMPTY_REPLAY_TRADES,
   syncedCrosshairTime = null,
   onCrosshairTimeChange,
   onAddDrawing,
@@ -262,7 +270,7 @@ export const LightweightChartCanvas: React.FC<LightweightChartCanvasProps> = ({
   onChartContextMenu,
   dataSource = 'auto',
   lowBandwidth = false,
-  compareSymbols = [],
+  compareSymbols = EMPTY_COMPARE_SYMBOLS,
   onQuickAlert,
   onOpenSymbolSettings,
   onOpenOrderTicketAtPrice,
@@ -358,10 +366,17 @@ export const LightweightChartCanvas: React.FC<LightweightChartCanvasProps> = ({
 
   const onCrosshairTimeChangeRef = useRef(onCrosshairTimeChange);
   onCrosshairTimeChangeRef.current = onCrosshairTimeChange;
+  const onHoverCandleRef = useRef(onHoverCandle);
+  onHoverCandleRef.current = onHoverCandle;
   const onLoadEarlierHistoryRef = useRef(onLoadEarlierHistory);
   onLoadEarlierHistoryRef.current = onLoadEarlierHistory;
   const lastLoadEarlierAtRef = useRef<number>(0);
   const isExternalCrosshairRef = useRef(false);
+  const lastCrosshairTimeEmittedRef = useRef<number | null>(null);
+  const lastHoverEmittedRef = useRef<{ candle: Candle | null; prev: Candle | null }>({
+    candle: null,
+    prev: null,
+  });
 
   const transformedCandles = useMemo(
     () => transformCandlesForType(sessionCandles, chartType),
@@ -370,20 +385,20 @@ export const LightweightChartCanvas: React.FC<LightweightChartCanvasProps> = ({
 
   const themeColors = useMemo(() => {
     const dark = theme === 'dark';
-    const defaultBg = dark ? '#131722' : '#ffffff';
-    const defaultBg2 = dark ? '#1e222d' : '#f0f3fa';
+    const defaultBg = dark ? '#000000' : 'rgba(255, 255, 255, 0.90)';
+    const defaultBg2 = dark ? '#050505' : 'rgba(244, 246, 252, 0.92)';
     const fallbackGrid =
       chartSettings.gridColor ||
-      (dark ? 'rgba(42, 46, 57, 0.55)' : 'rgba(42, 46, 57, 0.08)');
+      (dark ? 'rgba(255, 255, 255, 0.045)' : 'rgba(42, 46, 57, 0.08)');
     return {
       bg: chartSettings.customBgColor || defaultBg,
       bg2: chartSettings.customBgColor2 || defaultBg2,
-      text: chartSettings.scaleTextColor || (dark ? '#787b86' : '#4c525e'),
+      text: chartSettings.scaleTextColor || (dark ? '#8a8a8e' : '#4c525e'),
       vertGrid: chartSettings.vertGridColor || fallbackGrid,
       horzGrid: chartSettings.horzGridColor || fallbackGrid,
-      border: dark ? '#2a2e39' : '#e0e3eb',
-      crosshair: chartSettings.crosshairColor || (dark ? '#758696' : '#9598a1'),
-      crossLabel: dark ? '#2a2e39' : '#131722',
+      border: dark ? '#161616' : '#e0e3eb',
+      crosshair: chartSettings.crosshairColor || (dark ? '#666666' : '#9598a1'),
+      crossLabel: dark ? '#141414' : '#131722',
     };
   }, [
     theme,
@@ -527,22 +542,38 @@ export const LightweightChartCanvas: React.FC<LightweightChartCanvasProps> = ({
     });
     ro.observe(el);
 
+    const emitHover = (c: Candle | null, prev: Candle | null) => {
+      if (
+        lastHoverEmittedRef.current.candle === c &&
+        lastHoverEmittedRef.current.prev === prev
+      ) {
+        return;
+      }
+      lastHoverEmittedRef.current = { candle: c, prev };
+      onHoverCandleRef.current(c, prev);
+    };
+
+    const emitCrosshairTime = (t: number | null) => {
+      if (isExternalCrosshairRef.current) return;
+      if (lastCrosshairTimeEmittedRef.current === t) return;
+      lastCrosshairTimeEmittedRef.current = t;
+      onCrosshairTimeChangeRef.current?.(t);
+    };
+
     const handleCrosshair = (param: MouseEventParams<Time>) => {
       const list = candlesRef.current;
       if (!param || param.time === undefined || list.length === 0) {
-        onHoverCandle(null, null);
-        if (!isExternalCrosshairRef.current) onCrosshairTimeChangeRef.current?.(null);
+        emitHover(null, null);
+        emitCrosshairTime(null);
         return;
       }
       const t = Number(param.time);
-      if (!isExternalCrosshairRef.current) {
-        onCrosshairTimeChangeRef.current?.(t);
-      }
+      emitCrosshairTime(t);
       const idx = list.findIndex((c) => c.time === t);
       if (idx >= 0) {
-        onHoverCandle(list[idx], idx > 0 ? list[idx - 1] : null);
+        emitHover(list[idx], idx > 0 ? list[idx - 1] : null);
       } else {
-        onHoverCandle(null, null);
+        emitHover(null, null);
       }
     };
 

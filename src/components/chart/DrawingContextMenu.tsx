@@ -63,7 +63,7 @@ export const DrawingContextMenu: React.FC<DrawingContextMenuProps> = ({
       style={{ left, top }}
       onPointerDown={(e) => e.stopPropagation()}
       onContextMenu={(e) => e.preventDefault()}
-      className="gebeya-drawing-ui fixed z-[85] w-56 rounded-[var(--radius-md)] glass-menu py-1.5 select-none"
+      className="gebeya-drawing-ui pointer-events-auto fixed z-[115] w-56 rounded-[var(--radius-md)] glass-menu py-1.5 select-none"
     >
       {isPosition && onCreateOrder && (
         <>

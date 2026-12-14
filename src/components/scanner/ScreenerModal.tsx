@@ -515,7 +515,7 @@ export const ScreenerModal: React.FC<ScreenerModalProps> = ({
         {/* Results Table */}
         <div className="flex-1 overflow-auto">
           <table className="w-full text-left border-collapse text-[13px]">
-            <thead className="sticky top-0 bg-[var(--bg-surface)] border-b border-[var(--border-subtle)] text-[12px] text-[var(--text-muted)] z-10">
+            <thead className="sticky top-0 glass-surface border-b border-[var(--border-subtle)] text-[12px] text-[var(--text-muted)] z-10">
               <tr>
                 <th className="py-2.5 px-3">Symbol</th>
                 <th className="py-2.5 px-2 text-right">Last</th>

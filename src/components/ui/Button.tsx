@@ -28,7 +28,7 @@ export const Button: React.FC<ButtonProps> = ({
     : variant === 'primary'
     ? 'bg-[var(--color-accent)] text-[var(--text-inverse)] hover:bg-[var(--color-accent-hover)] border border-transparent font-medium'
     : variant === 'secondary'
-    ? 'bg-[var(--bg-elevated)] text-[var(--text-primary)] border border-[var(--border-default)] hover:bg-[var(--bg-hover)]'
+    ? 'bg-[var(--bg-elevated)] backdrop-blur-md text-[var(--text-primary)] border border-[var(--border-default)] shadow-[inset_0_1px_0_var(--glass-highlight)] hover:bg-[var(--bg-hover)]'
     : variant === 'danger'
     ? 'bg-[var(--color-bear-soft)] text-[var(--color-bear)] border border-transparent hover:opacity-90'
     : 'bg-transparent text-[var(--text-secondary)] hover:text-[var(--text-primary)] hover:bg-[var(--bg-hover)] border border-transparent';

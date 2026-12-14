@@ -57,6 +57,8 @@ import {
   computeSMA,
 } from './utils/indicators';
 
+const EMPTY_REPLAY_TRADES: ReplayTrade[] = [];
+
 interface SplitPaneLoaderProps {
   paneIndex: number;
   symbolId: string;
@@ -1348,7 +1350,7 @@ export const App: React.FC = () => {
     out.height = Math.max(1, Math.round(rect.height));
     const ctx = out.getContext('2d');
     if (!ctx) return;
-    ctx.fillStyle = theme === 'dark' ? '#0b0e14' : '#ffffff';
+    ctx.fillStyle = theme === 'dark' ? '#000000' : '#ffffff';
     ctx.fillRect(0, 0, out.width, out.height);
     for (const cv of canvases) {
       const r = cv.getBoundingClientRect();
@@ -1394,14 +1396,16 @@ export const App: React.FC = () => {
       : 1;
 
   const handlePaneCrosshairChange = useCallback((paneIdx: number, t: number | null) => {
-    setCrosshairSync({ time: t, sourcePane: paneIdx });
+    setCrosshairSync((prev) =>
+      prev.time === t && prev.sourcePane === paneIdx ? prev : { time: t, sourcePane: paneIdx }
+    );
     if (paneIdx === activePaneIdx) {
-      setHoveredBarTime(t);
+      setHoveredBarTime((prev) => (prev === t ? prev : t));
     }
   }, [activePaneIdx]);
 
   return (
-    <div className="h-full w-full flex flex-col bg-[var(--bg-canvas)] text-[var(--text-primary)] overflow-hidden">
+    <div className="h-full w-full flex flex-col bg-transparent text-[var(--text-primary)] overflow-hidden">
       <TopBar
         activeInstrument={activeInstrument}
         feedStatus={feedStatus}
@@ -1557,7 +1561,7 @@ export const App: React.FC = () => {
                   : null
               }
               onCrosshairTimeChange={(t) => handlePaneCrosshairChange(0, t)}
-              replayTrades={replayActive ? replayTrades : []}
+              replayTrades={replayActive ? replayTrades : EMPTY_REPLAY_TRADES}
               onFocusPane={() => {
                 setActivePaneIdx(0);
                 setActiveSymbol(pane0Symbol);
@@ -1808,7 +1812,7 @@ export const App: React.FC = () => {
 
         {/* Mobile Right-Side Watchlist Drawer */}
         {watchlistOpen && (
-          <div className="md:hidden fixed inset-0 top-11 z-40 flex justify-end glass-backdrop touch-none overflow-hidden">
+          <div className="md:hidden fixed inset-0 top-11 z-40 flex justify-end glass-backdrop overscroll-contain overflow-hidden">
             <div className="flex-1" onClick={() => setWatchlistOpen(false)} />
             <div className="h-full w-[88vw] max-w-[380px] touch-auto overscroll-contain tv-animate-drawer-right">
               <WatchlistPanel

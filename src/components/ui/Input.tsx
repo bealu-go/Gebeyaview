@@ -19,7 +19,7 @@ export const Input = React.forwardRef<HTMLInputElement, InputProps>(
         <input
           ref={ref}
           value={value}
-          className={`w-full h-10 sm:h-9 rounded-[var(--radius-sm)] bg-[var(--bg-input)] border border-[var(--border-default)] text-[14px] sm:text-[13px] text-[var(--text-primary)] placeholder:text-[var(--text-muted)] focus:border-[var(--color-accent)] focus:outline-none transition-colors ${
+          className={`w-full h-10 sm:h-9 rounded-[var(--radius-sm)] bg-[var(--bg-input)] backdrop-blur-md border border-[var(--border-default)] text-[14px] sm:text-[13px] text-[var(--text-primary)] placeholder:text-[var(--text-muted)] focus:border-[var(--color-accent)] focus:outline-none transition-colors ${
             leftIcon ? 'pl-8' : 'pl-3'
           } ${hasValue && onClear ? 'pr-8' : 'pr-3'} ${className}`}
           {...rest}

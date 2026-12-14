@@ -72,7 +72,7 @@ export const AccountMenu: React.FC<AccountMenuProps> = ({
           onClick={handleToggle}
           aria-label="Account menu"
           title={`Signed in as ${currentUser.username}`}
-          className="w-8 h-8 rounded-full flex items-center justify-center text-[13px] font-bold text-white cursor-pointer transition-transform hover:scale-105 ring-1 ring-white/20 shrink-0"
+          className="w-7 h-7 rounded-full flex items-center justify-center text-[12px] font-bold text-white cursor-pointer transition-transform hover:scale-105 ring-1 ring-white/20 shrink-0"
           style={{ backgroundColor: currentUser.avatarColor }}
         >
           {initial}
@@ -82,9 +82,9 @@ export const AccountMenu: React.FC<AccountMenuProps> = ({
           type="button"
           onClick={handleToggle}
           aria-label="Account menu"
-          className="h-8 w-8 md:w-auto md:px-2.5 rounded-[var(--radius-sm)] bg-[var(--bg-elevated)] hover:bg-[var(--bg-hover)] border border-[var(--border-default)] flex items-center justify-center gap-1.5 text-[13px] font-semibold text-[var(--text-primary)] cursor-pointer whitespace-nowrap shrink-0"
+          className="h-7 w-7 md:w-auto md:px-2 rounded-[var(--radius-sm)] bg-[var(--bg-elevated)] backdrop-blur-md hover:bg-[var(--bg-hover)] border border-[var(--border-default)] shadow-[inset_0_1px_0_var(--glass-highlight)] flex items-center justify-center gap-1.5 text-[12.5px] font-semibold text-[var(--text-primary)] cursor-pointer whitespace-nowrap shrink-0"
         >
-          <UserIcon className="w-4 h-4 text-[var(--color-brand-teal)] shrink-0" />
+          <UserIcon className="w-[15px] h-[15px] text-[var(--color-brand-teal)] shrink-0" strokeWidth={1.65} />
           <span className="hidden md:inline">Sign in</span>
         </button>
       )}

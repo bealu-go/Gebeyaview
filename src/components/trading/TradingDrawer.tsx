@@ -166,7 +166,7 @@ export const TradingDrawer: React.FC<TradingDrawerProps> = ({
   };
 
   return (
-    <div className="h-[230px] sm:h-[250px] border-t border-[var(--border-subtle)] bg-[var(--bg-surface)] flex flex-col shrink-0 select-none tv-animate-drawer-bottom">
+    <div className="h-[230px] sm:h-[250px] border-t border-[var(--border-subtle)] glass-bar flex flex-col shrink-0 select-none tv-animate-drawer-bottom">
       {/* Header Tabs & Account Summary */}
       <div className="h-9 px-3 border-b border-[var(--border-subtle)] flex items-center justify-between gap-2 overflow-x-auto no-scrollbar shrink-0">
         <div className="flex items-center gap-1">
@@ -254,7 +254,7 @@ export const TradingDrawer: React.FC<TradingDrawerProps> = ({
             </div>
           ) : (
             <table className="w-full text-left border-collapse text-[12px]">
-              <thead className="sticky top-0 bg-[var(--bg-surface)] border-b border-[var(--border-subtle)] text-[11px] text-[var(--text-muted)]">
+              <thead className="sticky top-0 glass-surface border-b border-[var(--border-subtle)] text-[11px] text-[var(--text-muted)]">
                 <tr>
                   <th className="py-1.5 px-3 font-medium">Symbol</th>
                   <th className="py-1.5 px-2 font-medium">Side</th>
@@ -346,7 +346,7 @@ export const TradingDrawer: React.FC<TradingDrawerProps> = ({
             </div>
           ) : (
             <table className="w-full text-left border-collapse text-[12px]">
-              <thead className="sticky top-0 bg-[var(--bg-surface)] border-b border-[var(--border-subtle)] text-[11px] text-[var(--text-muted)]">
+              <thead className="sticky top-0 glass-surface border-b border-[var(--border-subtle)] text-[11px] text-[var(--text-muted)]">
                 <tr>
                   <th className="py-1.5 px-3 font-medium">Symbol</th>
                   <th className="py-1.5 px-2 font-medium">Side / Type</th>

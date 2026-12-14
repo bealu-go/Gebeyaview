@@ -37,7 +37,7 @@ export const Tooltip: React.FC<TooltipProps> = ({
       {open && (
         <div
           role="tooltip"
-          className={`hidden md:block pointer-events-none absolute z-50 px-2 py-1 rounded-[var(--radius-sm)] bg-[var(--bg-popover)] text-[var(--text-primary)] text-[11px] font-medium whitespace-nowrap shadow-[var(--shadow-popover)] ${posClass}`}
+          className={`hidden md:block pointer-events-none absolute z-50 px-2 py-1 rounded-[var(--radius-sm)] glass-menu text-[var(--text-primary)] text-[11px] font-medium whitespace-nowrap ${posClass}`}
         >
           {label}
         </div>

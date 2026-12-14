@@ -702,6 +702,7 @@ export const useTerminalStore = create<TerminalState>()(
       setSplitMode: (splitMode) => set({ splitMode }),
       setSplitSymbol: (paneIndex, symbolId) =>
         set((s) => {
+          if (s.splitSymbols[paneIndex] === symbolId) return s;
           const next = [...s.splitSymbols];
           next[paneIndex] = symbolId;
           return { splitSymbols: next };

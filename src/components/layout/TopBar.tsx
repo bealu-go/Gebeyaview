@@ -189,16 +189,16 @@ export const TopBar: React.FC<TopBarProps> = ({
   const activeIndicatorsCount = Object.values(indicators).filter(Boolean).length;
 
   const chartTypes: { id: ChartType; label: string; icon: React.ReactNode }[] = [
-    { id: 'candles', label: 'Candles', icon: <CandlestickChart className="w-4 h-4" /> },
-    { id: 'hollow', label: 'Hollow candles', icon: <CandlestickChart className="w-4 h-4 opacity-70" /> },
-    { id: 'heikin_ashi', label: 'Heikin Ashi', icon: <CandlestickChart className="w-4 h-4 text-[var(--color-bull)]" /> },
-    { id: 'bar', label: 'Bars', icon: <BarChart3 className="w-4 h-4" /> },
-    { id: 'line', label: 'Line', icon: <LineChart className="w-4 h-4" /> },
-    { id: 'area', label: 'Area', icon: <Activity className="w-4 h-4" /> },
-    { id: 'baseline', label: 'Baseline', icon: <Activity className="w-4 h-4 opacity-75" /> },
-    { id: 'renko', label: 'Renko', icon: <LayoutGrid className="w-4 h-4" /> },
-    { id: 'kagi', label: 'Kagi', icon: <LineChart className="w-4 h-4 opacity-80" /> },
-    { id: 'line_break', label: 'Line Break', icon: <BarChart3 className="w-4 h-4 opacity-80" /> },
+    { id: 'candles', label: 'Candles', icon: <CandlestickChart className="w-[15px] h-[15px]" strokeWidth={1.65} /> },
+    { id: 'hollow', label: 'Hollow candles', icon: <CandlestickChart className="w-[15px] h-[15px] opacity-70" strokeWidth={1.65} /> },
+    { id: 'heikin_ashi', label: 'Heikin Ashi', icon: <CandlestickChart className="w-[15px] h-[15px] text-[var(--color-bull)]" strokeWidth={1.65} /> },
+    { id: 'bar', label: 'Bars', icon: <BarChart3 className="w-[15px] h-[15px]" strokeWidth={1.65} /> },
+    { id: 'line', label: 'Line', icon: <LineChart className="w-[15px] h-[15px]" strokeWidth={1.65} /> },
+    { id: 'area', label: 'Area', icon: <Activity className="w-[15px] h-[15px]" strokeWidth={1.65} /> },
+    { id: 'baseline', label: 'Baseline', icon: <Activity className="w-[15px] h-[15px] opacity-75" strokeWidth={1.65} /> },
+    { id: 'renko', label: 'Renko', icon: <LayoutGrid className="w-[15px] h-[15px]" strokeWidth={1.65} /> },
+    { id: 'kagi', label: 'Kagi', icon: <LineChart className="w-[15px] h-[15px] opacity-80" strokeWidth={1.65} /> },
+    { id: 'line_break', label: 'Line Break', icon: <BarChart3 className="w-[15px] h-[15px] opacity-80" strokeWidth={1.65} /> },
   ];
 
   const activeChartTypeObj =
@@ -304,27 +304,27 @@ export const TopBar: React.FC<TopBarProps> = ({
         />
 
         <div className="hidden md:flex items-center gap-1.5 pl-0.5 pr-1 shrink-0">
-          <GebeyaLogo size={22} />
-          <span className="hidden 2xl:inline text-[14px] font-bold tracking-tight text-[var(--text-primary)] whitespace-nowrap">
+          <GebeyaLogo size={19} />
+          <span className="hidden 2xl:inline text-[13.5px] font-bold tracking-tight text-[var(--text-primary)] whitespace-nowrap">
             {t(language, 'brandName')}
           </span>
         </div>
 
-        <div className="h-5 w-px bg-[var(--border-subtle)] mx-0.5 shrink-0" />
+        <div className="h-4 w-px bg-[var(--border-subtle)] mx-0.5 shrink-0" />
 
         {/* Symbol Search + Compare (+) */}
         <div className="flex items-center gap-0.5 min-w-0 flex-1 max-w-[144px] sm:max-w-[220px] md:flex-none md:max-w-none">
           <button
             type="button"
             onClick={onOpenSearch}
-            className="w-full md:w-auto min-w-0 h-8 px-1.5 sm:px-2 rounded-[var(--radius-sm)] hover:bg-[var(--bg-hover)] flex items-center gap-1 sm:gap-1.5 text-[13px] text-[var(--text-primary)] cursor-pointer whitespace-nowrap"
+            className="w-full md:w-auto min-w-0 h-7 px-1.5 sm:px-2 rounded-[var(--radius-sm)] hover:bg-[var(--bg-hover)] flex items-center gap-1 sm:gap-1.5 text-[12.5px] text-[var(--text-primary)] cursor-pointer whitespace-nowrap"
             aria-label="Global symbol search"
             title="Symbol Search (Ctrl+K or /)"
           >
-            <Search className="w-3.5 h-3.5 sm:w-4 sm:h-4 text-[var(--text-muted)] shrink-0" />
+            <Search className="w-[15px] h-[15px] text-[var(--text-muted)] shrink-0" strokeWidth={1.65} />
             <span className="font-semibold tracking-tight truncate min-w-0">{activeInstrument.symbol}</span>
             <span
-              className={`w-2 h-2 rounded-full shrink-0 ${statusDotColor}`}
+              className={`w-1.5 h-1.5 rounded-full shrink-0 ${statusDotColor}`}
               title={
                 provenance
                   ? `Feed: ${feedStatus} (${provenance.providerLabel}${
@@ -341,9 +341,9 @@ export const TopBar: React.FC<TopBarProps> = ({
                 active={openPopover === 'compare' || compareSymbols.length > 0}
                 onClick={() => togglePopover('compare')}
                 aria-label="Compare or add symbol overlay"
-                className="h-8 px-1.5 gap-1"
+                className="h-7 px-1.5 gap-1"
               >
-                <GitCompare className="w-3.5 h-3.5" />
+                <GitCompare className="w-[15px] h-[15px]" strokeWidth={1.65} />
                 {compareSymbols.length > 0 && (
                   <span className="text-[10.5px] font-mono-num">{compareSymbols.length}</span>
                 )}
@@ -431,7 +431,7 @@ export const TopBar: React.FC<TopBarProps> = ({
           </div>
         </div>
 
-        <div className="h-5 w-px bg-[var(--border-subtle)] mx-0.5 shrink-0" />
+        <div className="h-4 w-px bg-[var(--border-subtle)] mx-0.5 shrink-0" />
 
         {/* Timeframes (compact glassy trigger on phone, pinned bar + popover on md+) */}
         <div className="relative flex items-center gap-0.5 shrink-0">
@@ -439,14 +439,14 @@ export const TopBar: React.FC<TopBarProps> = ({
             type="button"
             aria-label="Select timeframe"
             onClick={() => togglePopover('intervals')}
-            className={`md:hidden h-8 px-1.5 rounded-[var(--radius-sm)] flex items-center gap-0.5 text-[13px] font-mono-num font-semibold cursor-pointer transition-colors ${
+            className={`md:hidden h-7 px-1.5 rounded-[var(--radius-sm)] flex items-center gap-0.5 text-[12.5px] font-mono-num font-semibold cursor-pointer transition-colors ${
               openPopover === 'intervals'
                 ? 'bg-[var(--color-accent-soft)] text-[var(--color-accent)]'
                 : 'text-[var(--text-primary)] hover:bg-[var(--bg-hover)]'
             }`}
           >
             <span>{timeframe}</span>
-            <ChevronDown className="w-3 h-3 text-[var(--text-muted)] shrink-0" />
+            <ChevronDown className="w-3 h-3 text-[var(--text-muted)] shrink-0" strokeWidth={1.75} />
           </button>
 
           <div className="hidden md:flex items-center gap-0.5">
@@ -456,7 +456,7 @@ export const TopBar: React.FC<TopBarProps> = ({
                 size="xs"
                 active={timeframe === tf.id}
                 onClick={() => setTimeframe(tf.id)}
-                className="font-mono-num px-2 h-8"
+                className="font-mono-num px-1.5 h-7 text-[12px]"
               >
                 {tf.label}
               </Button>
@@ -466,13 +466,13 @@ export const TopBar: React.FC<TopBarProps> = ({
               aria-label="All time intervals"
               title="Select interval & favorites"
               onClick={() => togglePopover('intervals')}
-              className={`h-8 w-6 rounded-[var(--radius-sm)] flex items-center justify-center cursor-pointer transition-colors ${
+              className={`h-7 w-5 rounded-[var(--radius-sm)] flex items-center justify-center cursor-pointer transition-colors ${
                 openPopover === 'intervals'
                   ? 'bg-[var(--color-accent-soft)] text-[var(--color-accent)]'
                   : 'text-[var(--text-muted)] hover:bg-[var(--bg-hover)] hover:text-[var(--text-primary)]'
               }`}
             >
-              <ChevronDown className="w-3.5 h-3.5" />
+              <ChevronDown className="w-3 h-3" strokeWidth={1.75} />
             </button>
           </div>
 
@@ -524,7 +524,7 @@ export const TopBar: React.FC<TopBarProps> = ({
           )}
         </div>
 
-        <div className="hidden md:block h-5 w-px bg-[var(--border-subtle)] mx-0.5 shrink-0" />
+        <div className="hidden md:block h-4 w-px bg-[var(--border-subtle)] mx-0.5 shrink-0" />
 
         {/* Chart Type Dropdown (hidden on phone < md, available in Mobile More Menu) */}
         <div className="relative hidden md:block shrink-0">
@@ -534,10 +534,10 @@ export const TopBar: React.FC<TopBarProps> = ({
               active={openPopover === 'chartType'}
               onClick={() => togglePopover('chartType')}
               aria-label="Chart type"
-              className="h-8 px-2 gap-1"
+              className="h-7 px-1.5 gap-0.5"
             >
               {activeChartTypeObj.icon}
-              <ChevronDown className="w-3.5 h-3.5 text-[var(--text-muted)]" />
+              <ChevronDown className="w-3 h-3 text-[var(--text-muted)]" strokeWidth={1.75} />
             </Button>
           </Tooltip>
 
@@ -563,7 +563,7 @@ export const TopBar: React.FC<TopBarProps> = ({
                       {ct.icon}
                       <span>{ct.label}</span>
                     </span>
-                    {active && <Check className="w-4 h-4" />}
+                    {active && <Check className="w-3.5 h-3.5" />}
                   </button>
                 );
               })}
@@ -579,10 +579,10 @@ export const TopBar: React.FC<TopBarProps> = ({
               active={openPopover === 'indicators' || activeIndicatorsCount > 0}
               onClick={() => togglePopover('indicators')}
               aria-label="Indicators"
-              className="h-8 px-1.5 md:px-2 gap-1"
+              className="h-7 px-1.5 md:px-2 gap-1"
             >
-              <LineChart className="w-4 h-4 shrink-0" />
-              <span className="hidden xl:inline">Indicators</span>
+              <LineChart className="w-[15px] h-[15px] shrink-0" strokeWidth={1.65} />
+              <span className="hidden xl:inline text-[12.5px]">Indicators</span>
               {activeIndicatorsCount > 0 && (
                 <span className="font-mono-num text-[11px] opacity-85">
                   ({activeIndicatorsCount})
@@ -723,10 +723,10 @@ export const TopBar: React.FC<TopBarProps> = ({
             size="xs"
             onClick={onOpenAlerts}
             aria-label="Create Alert"
-            className="h-8 px-2 gap-1"
+            className="h-7 px-1.5 gap-1"
           >
-            <BellPlus className="w-4 h-4" />
-            <span className="hidden xl:inline">Alert</span>
+            <BellPlus className="w-[15px] h-[15px]" strokeWidth={1.65} />
+            <span className="hidden xl:inline text-[12.5px]">Alert</span>
           </Button>
         </Tooltip>
 
@@ -735,11 +735,11 @@ export const TopBar: React.FC<TopBarProps> = ({
             size="xs"
             onClick={onOpenAlertLog}
             aria-label="Triggered Alert Log"
-            className="h-8 w-8 px-0 relative"
+            className="h-7 w-7 px-0 relative"
           >
-            <Bell className="w-4 h-4" />
+            <Bell className="w-[15px] h-[15px]" strokeWidth={1.65} />
             {unreadAlertsCount > 0 && (
-              <span className="absolute -top-0.5 -right-0.5 min-w-[15px] h-[15px] px-1 rounded-full bg-[var(--color-bear)] text-white text-[9.5px] font-mono-num font-bold flex items-center justify-center">
+              <span className="absolute -top-0.5 -right-0.5 min-w-[14px] h-[14px] px-1 rounded-full bg-[var(--color-bear)] text-white text-[9px] font-mono-num font-bold flex items-center justify-center">
                 {unreadAlertsCount > 9 ? '9+' : unreadAlertsCount}
               </span>
             )}
@@ -752,10 +752,10 @@ export const TopBar: React.FC<TopBarProps> = ({
             active={replayActive}
             onClick={onToggleReplay}
             aria-label="Bar Replay"
-            className="h-8 px-2 gap-1"
+            className="h-7 px-1.5 gap-1"
           >
-            <Rewind className="w-4 h-4" />
-            <span className="hidden xl:inline">Replay</span>
+            <Rewind className="w-[15px] h-[15px]" strokeWidth={1.65} />
+            <span className="hidden xl:inline text-[12.5px]">Replay</span>
           </Button>
         </Tooltip>
 
@@ -767,9 +767,9 @@ export const TopBar: React.FC<TopBarProps> = ({
               disabled={!canUndo}
               onClick={() => undoLastDrawing(activeInstrument.id)}
               aria-label="Undo drawing"
-              className="h-8 w-8 px-0"
+              className="h-7 w-7 px-0"
             >
-              <Undo2 className="w-4 h-4" />
+              <Undo2 className="w-[15px] h-[15px]" strokeWidth={1.65} />
             </Button>
           </Tooltip>
           <Tooltip label="Redo drawing">
@@ -778,16 +778,16 @@ export const TopBar: React.FC<TopBarProps> = ({
               disabled={!canRedo}
               onClick={() => redoLastDrawing(activeInstrument.id)}
               aria-label="Redo drawing"
-              className="h-8 w-8 px-0"
+              className="h-7 w-7 px-0"
             >
-              <Redo2 className="w-4 h-4" />
+              <Redo2 className="w-[15px] h-[15px]" strokeWidth={1.65} />
             </Button>
           </Tooltip>
         </div>
       </div>
 
       {/* Right Toolbar Strip */}
-      <div className="flex items-center gap-1 shrink-0">
+      <div className="flex items-center gap-0.5 sm:gap-1 shrink-0">
         {/* Split Layout Selector */}
         <div className="relative hidden md:block">
           <Tooltip label="Chart grid layout">
@@ -796,9 +796,9 @@ export const TopBar: React.FC<TopBarProps> = ({
               active={openPopover === 'split' || splitMode !== '1x1'}
               onClick={() => togglePopover('split')}
               aria-label="Split chart layout"
-              className="h-8 px-2"
+              className="h-7 w-7 px-0"
             >
-              <LayoutGrid className="w-4 h-4" />
+              <LayoutGrid className="w-[15px] h-[15px]" strokeWidth={1.65} />
             </Button>
           </Tooltip>
           {openPopover === 'split' && (
@@ -865,12 +865,12 @@ export const TopBar: React.FC<TopBarProps> = ({
               active={openPopover === 'layout'}
               onClick={() => togglePopover('layout')}
               aria-label="Chart layout menu"
-              className="h-8 px-2.5 gap-1 max-w-[140px]"
+              className="h-7 px-2 gap-1 max-w-[140px]"
             >
-              <span className="truncate font-medium text-[12.5px]">
+              <span className="truncate font-medium text-[12px]">
                 {activeLayoutName}
               </span>
-              <ChevronDown className="w-3.5 h-3.5 text-[var(--text-muted)] shrink-0" />
+              <ChevronDown className="w-3 h-3 text-[var(--text-muted)] shrink-0" strokeWidth={1.75} />
             </Button>
           </Tooltip>
 
@@ -1068,9 +1068,9 @@ export const TopBar: React.FC<TopBarProps> = ({
             size="xs"
             onClick={onOpenScreener}
             aria-label="Market Screener"
-            className="h-8 w-8 px-0"
+            className="h-7 w-7 px-0"
           >
-            <Filter className="w-4 h-4" />
+            <Filter className="w-[15px] h-[15px]" strokeWidth={1.65} />
           </Button>
         </Tooltip>
 
@@ -1079,9 +1079,9 @@ export const TopBar: React.FC<TopBarProps> = ({
             size="xs"
             onClick={onOpenScripts}
             aria-label="Script Studio"
-            className="h-8 w-8 px-0"
+            className="h-7 w-7 px-0"
           >
-            <Code2 className="w-4 h-4" />
+            <Code2 className="w-[15px] h-[15px]" strokeWidth={1.65} />
           </Button>
         </Tooltip>
 
@@ -1091,10 +1091,10 @@ export const TopBar: React.FC<TopBarProps> = ({
             active={tradingDrawerOpen}
             onClick={toggleTradingDrawer}
             aria-label="Paper Trading Drawer"
-            className="h-8 px-2 gap-1.5"
+            className="h-7 px-1.5 gap-1"
           >
-            <Briefcase className="w-4 h-4" />
-            <span className="hidden 2xl:inline">Trade</span>
+            <Briefcase className="w-[15px] h-[15px]" strokeWidth={1.65} />
+            <span className="hidden 2xl:inline text-[12.5px]">Trade</span>
           </Button>
         </Tooltip>
 
@@ -1104,10 +1104,10 @@ export const TopBar: React.FC<TopBarProps> = ({
             active={newsOpen}
             onClick={toggleNews}
             aria-label="Forex Factory News"
-            className="h-8 px-2.5 gap-1.5"
+            className="h-7 px-2 gap-1"
           >
-            <Newspaper className="w-4 h-4" />
-            <span className="hidden 2xl:inline">News</span>
+            <Newspaper className="w-[15px] h-[15px]" strokeWidth={1.65} />
+            <span className="hidden 2xl:inline text-[12.5px]">News</span>
           </Button>
         </Tooltip>
 
@@ -1116,9 +1116,9 @@ export const TopBar: React.FC<TopBarProps> = ({
             size="xs"
             onClick={onOpenSettings}
             aria-label={t(language, 'settings')}
-            className="h-8 w-8 px-0"
+            className="h-7 w-7 px-0"
           >
-            <Settings className="w-4 h-4" />
+            <Settings className="w-[15px] h-[15px]" strokeWidth={1.65} />
           </Button>
         </Tooltip>
 
@@ -1131,12 +1131,12 @@ export const TopBar: React.FC<TopBarProps> = ({
             active={isFullscreen}
             onClick={handleToggleFullscreen}
             aria-label="Fullscreen mode"
-            className="h-8 w-8 px-0"
+            className="h-7 w-7 px-0"
           >
             {isFullscreen ? (
-              <Minimize2 className="w-4 h-4" />
+              <Minimize2 className="w-[15px] h-[15px]" strokeWidth={1.65} />
             ) : (
-              <Maximize2 className="w-4 h-4" />
+              <Maximize2 className="w-[15px] h-[15px]" strokeWidth={1.65} />
             )}
           </Button>
         </Tooltip>
@@ -1146,9 +1146,9 @@ export const TopBar: React.FC<TopBarProps> = ({
             size="xs"
             onClick={onTakeScreenshot}
             aria-label="Take a snapshot"
-            className="h-8 w-8 px-0"
+            className="h-7 w-7 px-0"
           >
-            <Camera className="w-4 h-4" />
+            <Camera className="w-[15px] h-[15px]" strokeWidth={1.65} />
           </Button>
         </Tooltip>
 
@@ -1159,9 +1159,9 @@ export const TopBar: React.FC<TopBarProps> = ({
             active={openPopover === 'mobileMore' || mobileDrawOpen}
             onClick={() => togglePopover('mobileMore')}
             aria-label="Chart tools menu"
-            className="h-8 w-8 px-0"
+            className="h-7 w-7 px-0"
           >
-            <MoreHorizontal className="w-4 h-4" />
+            <MoreHorizontal className="w-[15px] h-[15px]" strokeWidth={1.65} />
           </Button>
 
           {openPopover === 'mobileMore' && (
@@ -1364,9 +1364,9 @@ export const TopBar: React.FC<TopBarProps> = ({
             active={watchlistOpen}
             onClick={toggleWatchlist}
             aria-label="Toggle watchlist"
-            className="h-8 w-8 px-0"
+            className="h-7 w-7 px-0"
           >
-            <List className="w-4 h-4" />
+            <List className="w-[15px] h-[15px]" strokeWidth={1.65} />
           </Button>
         </Tooltip>
       </div>

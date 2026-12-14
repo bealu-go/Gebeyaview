@@ -17,6 +17,8 @@ import { getInstrumentById } from '../../data/providers/ProviderRegistry';
 import { useTerminalStore } from '../../store/useTerminalStore';
 import {
   Candle,
+  ChartDrawing,
+  CompareOverlayItem,
   FeedProvenance,
   ForexFactoryEvent,
   IndicatorSettings,
@@ -48,6 +50,7 @@ import {
   formatTimeInZone,
   getTimezoneOption,
 } from '../../utils/timezone';
+import { GebeyaLogo } from '../ui/GebeyaLogo';
 import { ChartContextMenu } from './ChartContextMenu';
 import { LightweightChartCanvas } from './LightweightChartCanvas';
 
@@ -64,6 +67,10 @@ const RANGE_PRESETS: { id: RangePresetId; label: string }[] = [
   { id: '5Y', label: '5Y' },
   { id: 'ALL', label: 'All' },
 ];
+
+const EMPTY_REPLAY_TRADES: ReplayTrade[] = [];
+const EMPTY_COMPARE_SYMBOLS: CompareOverlayItem[] = [];
+const EMPTY_DRAWINGS: ChartDrawing[] = [];
 
 interface ChartWorkspaceProps {
   instrument: Instrument;
@@ -138,7 +145,7 @@ export const ChartWorkspace: React.FC<ChartWorkspaceProps> = ({
   onChangePaneTimeframe,
   syncedCrosshairTime = null,
   onCrosshairTimeChange,
-  replayTrades = [],
+  replayTrades = EMPTY_REPLAY_TRADES,
   onFocusPane,
   onToggleMaximizePane,
   onOpenGoToDate,
@@ -265,7 +272,7 @@ export const ChartWorkspace: React.FC<ChartWorkspaceProps> = ({
   const displayPct = quote?.changePct24h ?? 0;
   const isUp24 = displayPct >= 0;
 
-  const drawings = drawingsBySymbol[instrument.id] ?? [];
+  const drawings = drawingsBySymbol[instrument.id] ?? EMPTY_DRAWINGS;
   const symbolAlerts = useMemo(
     () => alerts.filter((a) => a.symbolId === instrument.id),
     [alerts, instrument.id]
@@ -381,7 +388,7 @@ export const ChartWorkspace: React.FC<ChartWorkspaceProps> = ({
   const statusBgStyle = chartSettings.statusBgEnabled
     ? {
         backgroundColor: hexToRgba(
-          chartSettings.statusBgColor || (theme === 'light' ? '#ffffff' : '#0b0e14'),
+          chartSettings.statusBgColor || (theme === 'light' ? '#ffffff' : '#000000'),
           (chartSettings.statusBgOpacity ?? 65) / 100
         ),
       }
@@ -497,7 +504,7 @@ export const ChartWorkspace: React.FC<ChartWorkspaceProps> = ({
                       }
                       className={`px-1.5 py-0.5 rounded text-[10px] font-mono-num font-semibold uppercase tracking-wide ${
                         provenance.sourceType === 'live'
-                          ? 'bg-[var(--color-bull-soft)] text-[var(--color-bull)]'
+                          ? 'bg-[var(--bg-elevated)] text-[var(--text-primary)] border border-[var(--border-subtle)]'
                           : provenance.sourceType === 'simulated'
                           ? 'bg-amber-500/15 text-amber-400'
                           : 'bg-sky-500/15 text-sky-400'
@@ -645,7 +652,7 @@ export const ChartWorkspace: React.FC<ChartWorkspaceProps> = ({
           {(chartSettings.oneClickTrading || symbolPositions.length > 0) && (
             <div className="pointer-events-auto flex items-center gap-2 mt-1.5 flex-wrap">
               {chartSettings.oneClickTrading && displayPrice > 0 && (
-                <div className="inline-flex items-stretch rounded-[var(--radius-sm)] overflow-hidden border border-[var(--border-default)] bg-[var(--bg-surface)]/90 backdrop-blur-sm">
+                <div className="inline-flex items-stretch rounded-[var(--radius-sm)] overflow-hidden border border-[var(--border-default)] glass-bar">
                   <button
                     type="button"
                     onClick={() =>
@@ -709,7 +716,7 @@ export const ChartWorkspace: React.FC<ChartWorkspaceProps> = ({
                 return (
                   <div
                     key={pos.id}
-                    className="inline-flex items-center gap-1.5 px-2 py-0.5 rounded-[var(--radius-sm)] bg-[var(--bg-surface)]/90 border border-[var(--border-subtle)] text-[11.5px] font-mono-num"
+                    className="inline-flex items-center gap-1.5 px-2 py-0.5 rounded-[var(--radius-sm)] glass-bar border border-[var(--border-subtle)] text-[11.5px] font-mono-num"
                   >
                     <span
                       className={
@@ -827,7 +834,7 @@ export const ChartWorkspace: React.FC<ChartWorkspaceProps> = ({
                 return (
                   <div
                     key={cmp.symbolId}
-                    className={`inline-flex items-center gap-1.5 px-1.5 py-0.5 rounded-[var(--radius-sm)] bg-[var(--bg-surface)]/85 border border-[var(--border-subtle)] text-[11.5px] ${
+                    className={`inline-flex items-center gap-1.5 px-1.5 py-0.5 rounded-[var(--radius-sm)] glass-bar border border-[var(--border-subtle)] text-[11.5px] ${
                       cmp.visible ? '' : 'opacity-50'
                     }`}
                   >
@@ -897,7 +904,7 @@ export const ChartWorkspace: React.FC<ChartWorkspaceProps> = ({
           onCrosshairTimeChange={onCrosshairTimeChange}
           dataSource={dataSource}
           lowBandwidth={lowBandwidth}
-          compareSymbols={isSplitPane ? [] : compareSymbols}
+          compareSymbols={isSplitPane ? EMPTY_COMPARE_SYMBOLS : compareSymbols}
           onQuickAlert={onQuickAlert}
           onOpenSymbolSettings={() => onOpenSettings?.('symbol')}
           onOpenOrderTicketAtPrice={onOpenOrderTicket ? (p) => onOpenOrderTicket(p) : undefined}
@@ -909,26 +916,43 @@ export const ChartWorkspace: React.FC<ChartWorkspaceProps> = ({
           onRedoDrawing={() => redoLastDrawing(instrument.id)}
           onSetDrawingTool={setDrawingTool}
           onReversePosition={(id) => reversePosition(id, displayPrice)}
-          onHoverCandle={(c, prev) => setHovered({ candle: c, prev })}
+          onHoverCandle={(c, prev) =>
+            setHovered((cur) => (cur.candle === c && cur.prev === prev ? cur : { candle: c, prev }))
+          }
           onChartContextMenu={(info) => setChartCtxMenu(info)}
           onLoadEarlierHistory={onLoadEarlierHistory}
         />
+        {/* TradingView-style Bottom-Left Brand Mark (White in Dark, Black in Light) */}
+        <div
+          aria-hidden="true"
+          className={`absolute bottom-[34px] z-[8] pointer-events-none select-none inline-flex items-center gap-1.5 text-[var(--color-brand-teal)] opacity-90 ${
+            chartSettings.scalePosition === 'left' ? 'left-[74px]' : 'left-3'
+          }`}
+        >
+          <GebeyaLogo size={18} />
+          <span className="font-bold text-[18px] leading-none tracking-[-0.025em]">
+            GebeyaView
+          </span>
+        </div>
+
         {chartSettings.showCountdown && countdown && !replayActive && candles.length > 0 && (
           <div
-            className={`absolute bottom-8 z-10 pointer-events-none px-1.5 py-0.5 rounded text-[10.5px] font-mono-num font-semibold bg-[var(--bg-elevated)]/85 border border-[var(--border-subtle)] text-[var(--text-secondary)] backdrop-blur-sm ${
-              chartSettings.scalePosition === 'left' ? 'left-16' : 'right-16'
+            className={`absolute z-10 pointer-events-none px-1.5 py-0.5 rounded text-[10.5px] font-mono-num font-semibold glass-bar border border-[var(--border-subtle)] text-[var(--text-secondary)] ${
+              chartSettings.scalePosition === 'left'
+                ? 'bottom-[62px] left-[74px]'
+                : 'bottom-8 right-16'
             }`}
           >
             {countdown}
           </div>
         )}
         {loading && candles.length === 0 && (
-          <div className="absolute inset-0 z-20 flex items-center justify-center bg-[var(--bg-canvas)]/70 backdrop-blur-[2px] text-[12px] text-[var(--text-muted)] pointer-events-none">
+          <div className="absolute inset-0 z-20 flex items-center justify-center bg-[var(--bg-canvas)]/65 backdrop-blur-md text-[12px] text-[var(--text-muted)] pointer-events-none">
             Loading {instrument.symbol}...
           </div>
         )}
         {loading && candles.length > 0 && (
-          <div className="absolute top-2.5 left-1/2 -translate-x-1/2 z-20 px-2.5 py-1 rounded-full bg-[var(--bg-surface)]/85 border border-[var(--border-subtle)] text-[11px] text-[var(--text-muted)] backdrop-blur-sm pointer-events-none">
+          <div className="absolute top-2.5 left-1/2 -translate-x-1/2 z-20 px-2.5 py-1 rounded-full glass-menu text-[11px] text-[var(--text-muted)] pointer-events-none">
             Updating {instrument.symbol}...
           </div>
         )}

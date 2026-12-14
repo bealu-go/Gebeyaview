@@ -1,4 +1,5 @@
 import React, { useEffect, useRef, useState } from 'react';
+import { createPortal } from 'react-dom';
 import { Check, ChevronDown } from 'lucide-react';
 import { LineStyleMode } from '../../types/market';
 
@@ -85,15 +86,20 @@ export const StrokeWidthPicker: React.FC<WidthPickerProps> = ({
       }
     };
     const onKey = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') setOpen(false);
+      if (e.key === 'Escape') {
+        e.stopPropagation();
+        setOpen(false);
+      }
     };
     document.addEventListener('pointerdown', onDown);
-    window.addEventListener('keydown', onKey);
+    window.addEventListener('keydown', onKey, true);
     window.addEventListener('resize', updatePos);
+    window.addEventListener('scroll', updatePos, true);
     return () => {
       document.removeEventListener('pointerdown', onDown);
-      window.removeEventListener('keydown', onKey);
+      window.removeEventListener('keydown', onKey, true);
       window.removeEventListener('resize', updatePos);
+      window.removeEventListener('scroll', updatePos, true);
     };
   }, [open]);
 
@@ -130,36 +136,39 @@ export const StrokeWidthPicker: React.FC<WidthPickerProps> = ({
         <ChevronDown className="w-3 h-3 text-[var(--text-muted)] shrink-0" />
       </button>
 
-      {open && (
-        <div
-          ref={menuRef}
-          style={{ top: coords.top, left: coords.left }}
-          onPointerDown={(e) => e.stopPropagation()}
-          className="fixed z-[115] w-[132px] rounded-[var(--radius-md)] glass-menu py-1 select-none"
-        >
-          {widthOptions.map((lw) => {
-            const active = rounded === lw;
-            return (
-              <button
-                key={lw}
-                type="button"
-                onClick={() => {
-                  onChange(lw);
-                  setOpen(false);
-                }}
-                className={`w-full px-3 py-1.5 flex items-center justify-between gap-2 text-[12.5px] cursor-pointer transition-colors ${
-                  active
-                    ? 'bg-[var(--color-accent-soft)] text-[var(--color-accent)] font-medium'
-                    : 'text-[var(--text-primary)] hover:bg-[var(--bg-hover)]'
-                }`}
-              >
-                <StrokeLinePreview width={lw} className="w-12 h-3" />
-                <span className="font-mono-num text-[11.5px]">{lw}px</span>
-              </button>
-            );
-          })}
-        </div>
-      )}
+      {open &&
+        typeof document !== 'undefined' &&
+        createPortal(
+          <div
+            ref={menuRef}
+            style={{ top: coords.top, left: coords.left }}
+            onPointerDown={(e) => e.stopPropagation()}
+            className="gebeya-drawing-ui pointer-events-auto fixed z-[140] w-[132px] rounded-[var(--radius-md)] glass-menu py-1 select-none"
+          >
+            {widthOptions.map((lw) => {
+              const active = rounded === lw;
+              return (
+                <button
+                  key={lw}
+                  type="button"
+                  onClick={() => {
+                    onChange(lw);
+                    setOpen(false);
+                  }}
+                  className={`w-full px-3 py-1.5 flex items-center justify-between gap-2 text-[12.5px] cursor-pointer transition-colors ${
+                    active
+                      ? 'bg-[var(--color-accent-soft)] text-[var(--color-accent)] font-medium'
+                      : 'text-[var(--text-primary)] hover:bg-[var(--bg-hover)]'
+                  }`}
+                >
+                  <StrokeLinePreview width={lw} className="w-12 h-3" />
+                  <span className="font-mono-num text-[11.5px]">{lw}px</span>
+                </button>
+              );
+            })}
+          </div>,
+          document.body
+        )}
     </>
   );
 };
@@ -209,15 +218,20 @@ export const StrokeStylePicker: React.FC<StylePickerProps> = ({
       }
     };
     const onKey = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') setOpen(false);
+      if (e.key === 'Escape') {
+        e.stopPropagation();
+        setOpen(false);
+      }
     };
     document.addEventListener('pointerdown', onDown);
-    window.addEventListener('keydown', onKey);
+    window.addEventListener('keydown', onKey, true);
     window.addEventListener('resize', updatePos);
+    window.addEventListener('scroll', updatePos, true);
     return () => {
       document.removeEventListener('pointerdown', onDown);
-      window.removeEventListener('keydown', onKey);
+      window.removeEventListener('keydown', onKey, true);
       window.removeEventListener('resize', updatePos);
+      window.removeEventListener('scroll', updatePos, true);
     };
   }, [open]);
 
@@ -246,39 +260,42 @@ export const StrokeStylePicker: React.FC<StylePickerProps> = ({
         <ChevronDown className="w-3 h-3 text-[var(--text-muted)] shrink-0" />
       </button>
 
-      {open && (
-        <div
-          ref={menuRef}
-          style={{ top: coords.top, left: coords.left }}
-          onPointerDown={(e) => e.stopPropagation()}
-          className="fixed z-[115] w-[152px] rounded-[var(--radius-md)] glass-menu py-1 select-none"
-        >
-          {STYLE_OPTIONS.map((opt) => {
-            const active = opt.id === currentOpt.id;
-            return (
-              <button
-                key={opt.id}
-                type="button"
-                onClick={() => {
-                  onChange(opt.id);
-                  setOpen(false);
-                }}
-                className={`w-full px-3 py-1.5 flex items-center justify-between gap-2.5 text-[12.5px] cursor-pointer transition-colors ${
-                  active
-                    ? 'bg-[var(--color-accent-soft)] text-[var(--color-accent)] font-medium'
-                    : 'text-[var(--text-primary)] hover:bg-[var(--bg-hover)]'
-                }`}
-              >
-                <span className="flex items-center gap-2 min-w-0">
-                  <StrokeLinePreview width={2} style={opt.id} className="w-7 h-3 shrink-0" />
-                  <span>{opt.label}</span>
-                </span>
-                {active && <Check className="w-3.5 h-3.5 shrink-0" />}
-              </button>
-            );
-          })}
-        </div>
-      )}
+      {open &&
+        typeof document !== 'undefined' &&
+        createPortal(
+          <div
+            ref={menuRef}
+            style={{ top: coords.top, left: coords.left }}
+            onPointerDown={(e) => e.stopPropagation()}
+            className="gebeya-drawing-ui pointer-events-auto fixed z-[140] w-[152px] rounded-[var(--radius-md)] glass-menu py-1 select-none"
+          >
+            {STYLE_OPTIONS.map((opt) => {
+              const active = opt.id === currentOpt.id;
+              return (
+                <button
+                  key={opt.id}
+                  type="button"
+                  onClick={() => {
+                    onChange(opt.id);
+                    setOpen(false);
+                  }}
+                  className={`w-full px-3 py-1.5 flex items-center justify-between gap-2.5 text-[12.5px] cursor-pointer transition-colors ${
+                    active
+                      ? 'bg-[var(--color-accent-soft)] text-[var(--color-accent)] font-medium'
+                      : 'text-[var(--text-primary)] hover:bg-[var(--bg-hover)]'
+                  }`}
+                >
+                  <span className="flex items-center gap-2 min-w-0">
+                    <StrokeLinePreview width={2} style={opt.id} className="w-7 h-3 shrink-0" />
+                    <span>{opt.label}</span>
+                  </span>
+                  {active && <Check className="w-3.5 h-3.5 shrink-0" />}
+                </button>
+              );
+            })}
+          </div>,
+          document.body
+        )}
     </>
   );
 };

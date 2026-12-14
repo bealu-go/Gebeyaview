@@ -1,4 +1,5 @@
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
+import { createPortal } from 'react-dom';
 import {
   Activity,
   Bell,
@@ -134,7 +135,9 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
   const [footerTplOpen, setFooterTplOpen] = useState(false);
   const [footerTplName, setFooterTplName] = useState('');
   const [backupStatus, setBackupStatus] = useState<string | null>(null);
-  const snapshotRef = React.useRef<Record<string, unknown> | null>(null);
+  const snapshotRef = useRef<Record<string, unknown> | null>(null);
+  const backdropDownRef = useRef(false);
+  const footerTplRef = useRef<HTMLDivElement>(null);
 
   useEffect(() => {
     if (open) {
@@ -176,13 +179,30 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
   useEffect(() => {
     if (!open) return;
     const onKey = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') handleCancel();
+      if (e.key === 'Escape') {
+        if (footerTplOpen) {
+          setFooterTplOpen(false);
+          return;
+        }
+        handleCancel();
+      }
     };
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
-  }, [open, handleCancel]);
+  }, [open, handleCancel, footerTplOpen]);
 
-  if (!open) return null;
+  useEffect(() => {
+    if (!footerTplOpen) return;
+    const onDown = (e: PointerEvent) => {
+      if (footerTplRef.current && !footerTplRef.current.contains(e.target as Node)) {
+        setFooterTplOpen(false);
+      }
+    };
+    document.addEventListener('pointerdown', onDown);
+    return () => document.removeEventListener('pointerdown', onDown);
+  }, [footerTplOpen]);
+
+  if (!open || typeof document === 'undefined') return null;
 
   const tabs: { id: SettingsTab; label: string; icon: React.ReactNode }[] = [
     { id: 'symbol', label: 'Symbol', icon: <CandlestickChart className="w-3.5 h-3.5" /> },
@@ -228,24 +248,28 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
     { key: 'ao', label: 'Awesome Oscillator', toggleKey: 'ao' },
   ];
 
-  const defaultBg1 = theme === 'dark' ? '#0b0e14' : '#ffffff';
-  const defaultBg2 = theme === 'dark' ? '#131722' : '#eef2f7';
-  const defaultGrid = theme === 'dark' ? '#262f42' : '#d6dce6';
-  const defaultCrosshair = theme === 'dark' ? '#687287' : '#788296';
-  const defaultScaleText = theme === 'dark' ? '#9aa3b5' : '#4c5567';
+  const defaultBg1 = theme === 'dark' ? '#000000' : '#ffffff';
+  const defaultBg2 = theme === 'dark' ? '#050505' : '#eef2f7';
+  const defaultGrid = theme === 'dark' ? '#181818' : '#d6dce6';
+  const defaultCrosshair = theme === 'dark' ? '#666666' : '#788296';
+  const defaultScaleText = theme === 'dark' ? '#a1a1aa' : '#4c5567';
 
-  return (
+  return createPortal(
     <div
       role="dialog"
       aria-modal="true"
       aria-label="Chart settings"
-      className="fixed inset-0 z-50 glass-backdrop flex items-center justify-center p-1.5 sm:p-4 touch-none overflow-hidden"
+      className="gebeya-drawing-ui pointer-events-auto fixed inset-0 z-[120] glass-backdrop flex items-center justify-center p-1.5 sm:p-4 overflow-hidden"
+      onPointerDown={(e) => {
+        backdropDownRef.current = e.target === e.currentTarget;
+      }}
       onClick={(e) => {
-        if (e.target === e.currentTarget) handleCancel();
+        if (e.target === e.currentTarget && backdropDownRef.current) handleCancel();
+        backdropDownRef.current = false;
       }}
     >
       <div
-        className="w-full max-w-[740px] max-h-[90dvh] sm:max-h-[88vh] rounded-[var(--radius-lg)] glass-modal flex flex-col overflow-hidden touch-auto"
+        className="pointer-events-auto w-full max-w-[740px] max-h-[90dvh] sm:max-h-[88vh] rounded-[var(--radius-lg)] glass-modal flex flex-col overflow-hidden touch-auto"
         onClick={(e) => e.stopPropagation()}
       >
         {/* Header */}
@@ -285,7 +309,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
           </nav>
 
           {/* Active Tab Content */}
-          <div className="flex-1 overflow-y-auto overscroll-contain px-3 sm:px-4 pb-3 divide-y divide-[var(--border-subtle)]/45">
+          <div className="flex-1 overflow-y-auto overscroll-contain touch-pan-y px-3 sm:px-4 pb-3 divide-y divide-[var(--border-subtle)]/45">
             {activeTab === 'symbol' && (
               <>
                 <SectionLabel>Candles &amp; Chart Style</SectionLabel>
@@ -1682,7 +1706,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
 
         {/* Footer: Template v on left, Cancel / Ok on right */}
         <div className="px-4 py-3 border-t border-[var(--border-subtle)] bg-[var(--bg-elevated)]/55 flex items-center justify-between gap-2 shrink-0">
-          <div className="relative">
+          <div className="relative" ref={footerTplRef}>
             <Button
               size="sm"
               variant="secondary"
@@ -1757,6 +1781,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
           </div>
         </div>
       </div>
-    </div>
+    </div>,
+    document.body
   );
 };

@@ -61,7 +61,7 @@ export const ForexFactoryNews: React.FC = () => {
       role="dialog"
       aria-modal="true"
       aria-label="Forex Factory News & Economic Calendar"
-      className="fixed inset-0 top-11 z-40 glass-backdrop flex items-center justify-center p-2.5 sm:p-6 touch-none overflow-hidden"
+      className="fixed inset-0 top-11 z-40 glass-backdrop flex items-center justify-center p-2.5 sm:p-6 overscroll-contain overflow-hidden"
       onClick={(e) => {
         if (e.target === e.currentTarget) setNewsOpen(false);
       }}

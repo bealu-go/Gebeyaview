@@ -110,7 +110,7 @@ export const ChartContextMenu: React.FC<ChartContextMenuProps> = ({
       ref={menuRef}
       style={{ left, top }}
       onContextMenu={(e) => e.preventDefault()}
-      className="gebeya-drawing-ui fixed z-[80] w-[300px] max-w-[calc(100vw-16px)] max-h-[calc(100vh-16px)] overflow-y-auto rounded-[var(--radius-md)] glass-menu py-1.5 select-none"
+      className="gebeya-drawing-ui pointer-events-auto fixed z-[115] w-[300px] max-w-[calc(100vw-16px)] max-h-[calc(100vh-16px)] overflow-y-auto rounded-[var(--radius-md)] glass-menu py-1.5 select-none"
     >
       <button
         type="button"

@@ -46,20 +46,20 @@ export class ErrorBoundary extends React.Component<
       <div
         style={{
           minHeight: '100dvh',
-          backgroundColor: '#0b0e14',
-          color: '#d1d4dc',
+          backgroundColor: '#000000',
+          color: '#ebebeb',
           display: 'flex',
           alignItems: 'center',
           justifyContent: 'center',
           padding: '24px',
-          fontFamily: "'Plus Jakarta Sans', -apple-system, sans-serif",
+          fontFamily: "-apple-system, BlinkMacSystemFont, 'DM Sans', 'Plus Jakarta Sans', sans-serif",
         }}
       >
         <div
           style={{
             maxWidth: '460px',
             width: '100%',
-            backgroundColor: '#131722',
+            backgroundColor: '#121212',
             border: '1px solid rgba(255,255,255,0.12)',
             borderRadius: '10px',
             padding: '20px',

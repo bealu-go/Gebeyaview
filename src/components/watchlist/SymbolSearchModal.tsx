@@ -91,7 +91,7 @@ export const SymbolSearchModal: React.FC<SymbolSearchModalProps> = ({
       role="dialog"
       aria-modal="true"
       aria-label="Symbol search"
-      className="fixed inset-0 z-50 glass-backdrop flex items-start justify-center pt-[9vh] px-4 touch-none overflow-hidden"
+      className="fixed inset-0 z-50 glass-backdrop flex items-start justify-center pt-[9vh] px-4 overscroll-contain overflow-hidden"
       onClick={(e) => {
         if (e.target === e.currentTarget) onClose();
       }}

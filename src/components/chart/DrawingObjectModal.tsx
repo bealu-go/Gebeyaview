@@ -67,6 +67,75 @@ const PropRow: React.FC<{ label: string; children: React.ReactNode }> = ({
   </div>
 );
 
+interface NumericFieldProps {
+  value: number;
+  onCommit: (val: number) => void;
+  min?: number;
+  max?: number;
+  step?: number | string;
+  placeholder?: string;
+  className?: string;
+}
+
+const NumericField: React.FC<NumericFieldProps> = ({
+  value,
+  onCommit,
+  min,
+  max,
+  step = 'any',
+  placeholder,
+  className,
+}) => {
+  const [focused, setFocused] = useState(false);
+  const [draft, setDraft] = useState(() => (Number.isFinite(value) ? String(value) : ''));
+
+  useEffect(() => {
+    if (!focused) {
+      setDraft(Number.isFinite(value) ? String(value) : '');
+    }
+  }, [value, focused]);
+
+  return (
+    <input
+      type="number"
+      min={min}
+      max={max}
+      step={step}
+      placeholder={placeholder}
+      value={focused ? draft : Number.isFinite(value) ? String(value) : ''}
+      onFocus={() => {
+        setFocused(true);
+        setDraft(Number.isFinite(value) ? String(value) : '');
+      }}
+      onChange={(e) => {
+        const raw = e.target.value;
+        setDraft(raw);
+        if (raw.trim() === '' || raw.endsWith('.') || raw === '-') return;
+        const parsed = Number(raw);
+        if (!Number.isFinite(parsed)) return;
+        let next = parsed;
+        if (min !== undefined) next = Math.max(min, next);
+        if (max !== undefined) next = Math.min(max, next);
+        onCommit(next);
+      }}
+      onBlur={() => {
+        setFocused(false);
+        const parsed = Number(draft);
+        if (draft.trim() === '' || !Number.isFinite(parsed)) {
+          setDraft(Number.isFinite(value) ? String(value) : '');
+          return;
+        }
+        let next = parsed;
+        if (min !== undefined) next = Math.max(min, next);
+        if (max !== undefined) next = Math.min(max, next);
+        onCommit(next);
+        setDraft(String(next));
+      }}
+      className={className}
+    />
+  );
+};
+
 export const DrawingObjectModal: React.FC<DrawingObjectModalProps> = ({
   drawing,
   symbolId,
@@ -113,6 +182,7 @@ export const DrawingObjectModal: React.FC<DrawingObjectModalProps> = ({
   const [tplName, setTplName] = useState('');
   const snapshotRef = useRef<ChartDrawing | null>(null);
   const tplMenuRef = useRef<HTMLDivElement>(null);
+  const backdropDownRef = useRef(false);
 
   useEffect(() => {
     snapshotRef.current = JSON.parse(JSON.stringify(drawing)) as ChartDrawing;
@@ -135,11 +205,17 @@ export const DrawingObjectModal: React.FC<DrawingObjectModalProps> = ({
 
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') handleCancel();
+      if (e.key === 'Escape') {
+        if (tplOpen) {
+          setTplOpen(false);
+          return;
+        }
+        handleCancel();
+      }
     };
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
-  }, [handleCancel]);
+  }, [handleCancel, tplOpen]);
 
   useEffect(() => {
     if (!tplOpen) return;
@@ -280,13 +356,19 @@ export const DrawingObjectModal: React.FC<DrawingObjectModalProps> = ({
       role="dialog"
       aria-modal="true"
       aria-label="Drawing object properties"
-      className="gebeya-drawing-ui fixed inset-0 z-[95] glass-backdrop flex items-center justify-center p-2 sm:p-4 touch-none"
+      className="gebeya-drawing-ui pointer-events-auto fixed inset-0 z-[120] glass-backdrop flex items-center justify-center p-2 sm:p-4"
+      onPointerDown={(e) => {
+        backdropDownRef.current = e.target === e.currentTarget;
+      }}
       onClick={(e) => {
-        if (e.target === e.currentTarget) handleCancel();
+        if (e.target === e.currentTarget && backdropDownRef.current) {
+          handleCancel();
+        }
+        backdropDownRef.current = false;
       }}
     >
       <div
-        className="w-full max-w-[490px] max-h-[86vh] rounded-[var(--radius-lg)] glass-modal flex flex-col overflow-hidden touch-auto"
+        className="pointer-events-auto w-full max-w-[490px] max-h-[86vh] rounded-[var(--radius-lg)] glass-modal flex flex-col overflow-hidden touch-auto"
         onClick={(e) => e.stopPropagation()}
       >
         {/* Header */}
@@ -340,7 +422,7 @@ export const DrawingObjectModal: React.FC<DrawingObjectModalProps> = ({
         </div>
 
         {/* Body */}
-        <div className="flex-1 overflow-y-auto overscroll-contain px-4 py-3 divide-y divide-[var(--border-subtle)]/45">
+        <div className="flex-1 overflow-y-auto overscroll-contain touch-pan-y px-4 py-3 divide-y divide-[var(--border-subtle)]/45">
           {tab === 'style' && (
             <>
               <div className="pb-2">
@@ -513,28 +595,22 @@ export const DrawingObjectModal: React.FC<DrawingObjectModalProps> = ({
                     <div className="grid grid-cols-1 sm:grid-cols-3 gap-2 pt-1 pb-2">
                       <label className="space-y-1">
                         <span className="text-[11.5px] text-[var(--text-secondary)]">Account size ($)</span>
-                        <input
-                          type="number"
+                        <NumericField
                           min={1}
                           step="any"
                           value={drawing.accountSize ?? paperBalance ?? chartSettings.paperStartingBalance}
-                          onChange={(e) =>
-                            patch({ accountSize: Math.max(1, Number(e.target.value) || 0) })
-                          }
+                          onCommit={(v) => patch({ accountSize: Math.max(1, v) })}
                           className="w-full h-8 px-2.5 rounded-[var(--radius-sm)] bg-[var(--bg-input)] border border-[var(--border-default)] font-mono-num text-[12.5px] focus:outline-none focus:border-[var(--color-accent)]"
                         />
                       </label>
                       <label className="space-y-1">
                         <span className="text-[11.5px] text-[var(--text-secondary)]">Risk (%)</span>
-                        <input
-                          type="number"
+                        <NumericField
                           min={0.05}
                           max={100}
                           step="0.25"
                           value={drawing.riskPct ?? chartSettings.defaultRiskPct ?? 1}
-                          onChange={(e) =>
-                            patch({ riskPct: Math.max(0.05, Math.min(100, Number(e.target.value) || 1)) })
-                          }
+                          onCommit={(v) => patch({ riskPct: Math.max(0.05, Math.min(100, v)) })}
                           className="w-full h-8 px-2.5 rounded-[var(--radius-sm)] bg-[var(--bg-input)] border border-[var(--border-default)] font-mono-num text-[12.5px] focus:outline-none focus:border-[var(--color-accent)]"
                         />
                       </label>
@@ -636,7 +712,7 @@ export const DrawingObjectModal: React.FC<DrawingObjectModalProps> = ({
                   />
                   <ColorPickerPopover
                     ariaLabel="Label background color"
-                    value={drawing.labelBgColor ?? '#1e2534'}
+                    value={drawing.labelBgColor ?? '#181818'}
                     opacity={drawing.labelBgOpacity ?? 85}
                     onOpacityChange={(labelBgOpacity) => patch({ labelBgOpacity })}
                     onChange={(labelBgColor) => patch({ labelBgColor })}
@@ -686,13 +762,12 @@ export const DrawingObjectModal: React.FC<DrawingObjectModalProps> = ({
                   <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
                     <label className="space-y-1">
                       <span className="text-[12px] text-[var(--text-secondary)]">Price #1</span>
-                      <input
-                        type="number"
+                      <NumericField
                         step="any"
                         value={drawing.p1.price}
-                        onChange={(e) =>
+                        onCommit={(v) =>
                           patch({
-                            p1: { ...drawing.p1, price: Number(e.target.value) || 0 },
+                            p1: { ...drawing.p1, price: v },
                           })
                         }
                         className="w-full h-9 px-2.5 rounded-[var(--radius-sm)] bg-[var(--bg-input)] border border-[var(--border-default)] font-mono-num text-[13px] focus:outline-none focus:border-[var(--color-accent)]"
@@ -764,13 +839,12 @@ export const DrawingObjectModal: React.FC<DrawingObjectModalProps> = ({
                   <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
                     <label className="space-y-1">
                       <span className="text-[12px] text-[var(--text-secondary)]">Price #2</span>
-                      <input
-                        type="number"
+                      <NumericField
                         step="any"
                         value={drawing.p2.price}
-                        onChange={(e) =>
+                        onCommit={(v) =>
                           patch({
-                            p2: { ...drawing.p2!, price: Number(e.target.value) || 0 },
+                            p2: { ...drawing.p2!, price: v },
                           })
                         }
                         className="w-full h-9 px-2.5 rounded-[var(--radius-sm)] bg-[var(--bg-input)] border border-[var(--border-default)] font-mono-num text-[13px] focus:outline-none focus:border-[var(--color-accent)]"
@@ -841,13 +915,12 @@ export const DrawingObjectModal: React.FC<DrawingObjectModalProps> = ({
                 <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
                   <label className="space-y-1">
                     <span className="text-[12px] text-[var(--text-secondary)]">Price #3</span>
-                    <input
-                      type="number"
+                    <NumericField
                       step="any"
                       value={drawing.p3.price}
-                      onChange={(e) =>
+                      onCommit={(v) =>
                         patch({
-                          p3: { ...drawing.p3, price: Number(e.target.value) || 0 },
+                          p3: { ...drawing.p3, price: v },
                         })
                       }
                       className="w-full h-9 px-2.5 rounded-[var(--radius-sm)] bg-[var(--bg-input)] border border-[var(--border-default)] font-mono-num text-[13px] focus:outline-none focus:border-[var(--color-accent)]"
@@ -919,13 +992,12 @@ export const DrawingObjectModal: React.FC<DrawingObjectModalProps> = ({
                     <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5">
                       <label className="space-y-1">
                         <span className="text-[12px] text-[var(--text-secondary)]">Entry price</span>
-                        <input
-                          type="number"
+                        <NumericField
                           step="any"
                           value={drawing.entry.price}
-                          onChange={(e) =>
+                          onCommit={(v) =>
                             patch({
-                              entry: { ...drawing.entry, price: Number(e.target.value) || 0 },
+                              entry: { ...drawing.entry, price: v },
                             })
                           }
                           className="w-full h-9 px-2.5 rounded-[var(--radius-sm)] bg-[var(--bg-input)] border border-[var(--border-default)] font-mono-num text-[13px] focus:outline-none focus:border-[var(--color-accent)]"
@@ -933,35 +1005,31 @@ export const DrawingObjectModal: React.FC<DrawingObjectModalProps> = ({
                       </label>
                       <label className="space-y-1">
                         <span className="text-[12px] text-[var(--color-bull)]">Profit level</span>
-                        <input
-                          type="number"
+                        <NumericField
                           step="any"
                           value={drawing.tpPrice}
-                          onChange={(e) => {
-                            const v = Number(e.target.value) || 0;
+                          onCommit={(v) =>
                             patch({
                               tpPrice: isLongPos
                                 ? Math.max(drawing.entry.price, v)
                                 : Math.min(drawing.entry.price, v),
-                            });
-                          }}
+                            })
+                          }
                           className="w-full h-9 px-2.5 rounded-[var(--radius-sm)] bg-[var(--bg-input)] border border-[var(--border-default)] font-mono-num text-[13px] focus:outline-none focus:border-[var(--color-accent)]"
                         />
                       </label>
                       <label className="space-y-1">
                         <span className="text-[12px] text-[var(--color-bear)]">Stop level</span>
-                        <input
-                          type="number"
+                        <NumericField
                           step="any"
                           value={drawing.slPrice}
-                          onChange={(e) => {
-                            const v = Number(e.target.value) || 0;
+                          onCommit={(v) =>
                             patch({
                               slPrice: isLongPos
                                 ? Math.min(drawing.entry.price, v)
                                 : Math.max(drawing.entry.price, v),
-                            });
-                          }}
+                            })
+                          }
                           className="w-full h-9 px-2.5 rounded-[var(--radius-sm)] bg-[var(--bg-input)] border border-[var(--border-default)] font-mono-num text-[13px] focus:outline-none focus:border-[var(--color-accent)]"
                         />
                       </label>
