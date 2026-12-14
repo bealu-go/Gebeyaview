@@ -1,4 +1,4 @@
-import React, { useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { Bell, CalendarPlus, History, Trash2, X } from 'lucide-react';
 import { CORE_INSTRUMENTS } from '../../data/catalog';
 import { getInstrumentById } from '../../data/providers/ProviderRegistry';
@@ -72,6 +72,30 @@ export const AlertsModal: React.FC<AlertsModalProps> = ({
   // Custom event state
   const [evTitle, setEvTitle] = useState('Earnings Release');
   const [evKind, setEvKind] = useState<CustomChartEvent['kind']>('earnings');
+
+  useEffect(() => {
+    if (!open) return;
+    setTargetSymbolId(symbolId);
+    const refPx = initialPrice ?? currentPrice ?? 100;
+    if (conditionType === 'price' && Number.isFinite(refPx)) {
+      setValue(String(Number(refPx.toFixed(4))));
+    }
+  }, [open, symbolId, initialPrice, currentPrice, conditionType]);
+
+  const onCloseRef = useRef(onClose);
+  onCloseRef.current = onClose;
+
+  useEffect(() => {
+    if (!open) return;
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') {
+        e.stopPropagation();
+        onCloseRef.current();
+      }
+    };
+    window.addEventListener('keydown', onKey, true);
+    return () => window.removeEventListener('keydown', onKey, true);
+  }, [open]);
 
   const symbolChoices = useMemo(() => {
     const ids = Array.from(

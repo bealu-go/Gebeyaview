@@ -9,7 +9,7 @@ import {
   SkipForward,
   X,
 } from 'lucide-react';
-import { CORE_INSTRUMENTS } from './data/catalog';
+import { CORE_INSTRUMENTS, TIMEFRAMES } from './data/catalog';
 import {
   getInstrumentById,
   loadEarlierCandles,
@@ -123,6 +123,8 @@ const SplitPaneChart: React.FC<SplitPaneLoaderProps> = ({
     let active = true;
     let unsub = () => {};
     setLoading(true);
+    setPaneCandles([]);
+    setPaneProvenance(undefined);
     loadHistoricalCandlesWithMeta(inst, effectiveTimeframe, dataSource, lowBandwidth).then((res) => {
       if (!active) return;
       setPaneCandles(res.candles);
@@ -210,6 +212,15 @@ export const App: React.FC = () => {
     splitSymbols,
     setSplitSymbol,
     syncCrosshair,
+    chartType,
+    indicators,
+    indicatorColors,
+    asianSessionSettings,
+    activeLayoutId,
+    activeLayoutName,
+    layoutAutosave,
+    saveLayout,
+    updateActiveLayoutSnapshot,
     watchlistOpen,
     setWatchlistOpen,
     watchlist,
@@ -227,6 +238,7 @@ export const App: React.FC = () => {
     addPosition,
     positions,
     pendingOrders,
+    updatePendingOrder,
     fillPendingOrder,
     closePosition,
     tradingDrawerOpen,
@@ -317,6 +329,59 @@ export const App: React.FC = () => {
     [activeSymbol]
   );
 
+  const pane0Symbol =
+    splitMode === '1x1' ? activeSymbol : splitSymbols[0] || activeSymbol;
+  const pane0Instrument = useMemo(
+    () => getInstrumentById(pane0Symbol),
+    [pane0Symbol]
+  );
+
+  // Parse optional ?symbol=...&tf=... deep-link query params on startup
+  useEffect(() => {
+    try {
+      const params = new URLSearchParams(window.location.search);
+      const symParam = params.get('symbol')?.trim();
+      const tfParam = params.get('tf')?.trim() as Timeframe | null;
+      if (symParam) {
+        const match = CORE_INSTRUMENTS.find(
+          (i) =>
+            i.id.toUpperCase() === symParam.toUpperCase() ||
+            i.symbol.toUpperCase() === symParam.toUpperCase()
+        );
+        setActiveSymbol(match ? match.id : symParam.toUpperCase());
+      }
+      if (tfParam && TIMEFRAMES.some((t) => t.id === tfParam)) {
+        setTimeframe(tfParam);
+      }
+    } catch {
+      // ignore invalid URL search params
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+
+  // Debounced Layout Autosave when enabled
+  useEffect(() => {
+    if (!layoutAutosave || !activeLayoutId) return;
+    const tid = window.setTimeout(() => {
+      updateActiveLayoutSnapshot();
+    }, 1200);
+    return () => window.clearTimeout(tid);
+  }, [
+    layoutAutosave,
+    activeLayoutId,
+    splitMode,
+    splitSymbols,
+    activeSymbol,
+    timeframe,
+    chartType,
+    indicators,
+    indicatorColors,
+    chartSettings,
+    compareSymbols,
+    asianSessionSettings,
+    updateActiveLayoutSnapshot,
+  ]);
+
   // Sync CSS theme tokens
   useEffect(() => {
     const root = document.documentElement;
@@ -325,9 +390,17 @@ export const App: React.FC = () => {
     root.style.setProperty('--color-bear', downColor);
   }, [theme, upColor, downColor]);
 
-  // Keep split pane 0 synced with activeSymbol when clicking watchlist while pane > 0 isn't detached
+  const prevSplitModeRef = useRef(splitMode);
   useEffect(() => {
-    if (splitMode !== '1x1' && activePaneIdx > 0) {
+    if (prevSplitModeRef.current === '1x1' && splitMode !== '1x1') {
+      setSplitSymbol(0, activeSymbol);
+    }
+    prevSplitModeRef.current = splitMode;
+  }, [splitMode, activeSymbol, setSplitSymbol]);
+
+  // Keep focused split pane synced when user selects a symbol from watchlist/search
+  useEffect(() => {
+    if (splitMode !== '1x1') {
       setSplitSymbol(activePaneIdx, activeSymbol);
     }
   }, [activeSymbol, splitMode, activePaneIdx, setSplitSymbol]);
@@ -336,9 +409,12 @@ export const App: React.FC = () => {
     quotes[activeInstrument.id]?.price ??
     (candles.length > 0 ? candles[candles.length - 1].close : 0);
 
-  // Clear maximized pane when switching back to single-chart mode
+  // Clear maximized pane and reset activePaneIdx when switching back to single-chart mode
   useEffect(() => {
-    if (splitMode === '1x1') setMaximizedPaneIdx(null);
+    if (splitMode === '1x1') {
+      setMaximizedPaneIdx(null);
+      setActivePaneIdx(0);
+    }
   }, [splitMode]);
 
   const anyModalOpen =
@@ -365,6 +441,18 @@ export const App: React.FC = () => {
         target?.tagName === 'TEXTAREA' ||
         target?.tagName === 'SELECT' ||
         target?.isContentEditable;
+
+      if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 's') {
+        e.preventDefault();
+        if (activeLayoutId) {
+          updateActiveLayoutSnapshot();
+          pushToast(`Saved layout "${activeLayoutName}"`);
+        } else {
+          saveLayout(activeLayoutName || 'Workspace 1');
+          pushToast(`Saved layout "${activeLayoutName || 'Workspace 1'}"`);
+        }
+        return;
+      }
 
       if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 'k') {
         e.preventDefault();
@@ -452,7 +540,7 @@ export const App: React.FC = () => {
         } else if (k === 'b' && e.shiftKey && currentPrice > 0) {
           e.preventDefault();
           const offset = currentPrice * 0.008;
-          addPosition({
+          const res = addPosition({
             id: `pos-${Date.now()}`,
             symbolId: activeInstrument.id,
             side: 'long',
@@ -462,12 +550,16 @@ export const App: React.FC = () => {
             slPrice: currentPrice - offset * 0.5,
             openedAt: Date.now(),
           });
+          if (!res.ok) {
+            pushToast(res.error ?? 'Insufficient buying power.');
+            return;
+          }
           if (chartSettings.executionSounds) playTerminalBeep('trade');
           pushToast(`Buy 1 ${activeInstrument.symbol} @ ${currentPrice.toFixed(2)}`);
         } else if (k === 's' && e.shiftKey && currentPrice > 0) {
           e.preventDefault();
           const offset = currentPrice * 0.008;
-          addPosition({
+          const res = addPosition({
             id: `pos-${Date.now()}`,
             symbolId: activeInstrument.id,
             side: 'short',
@@ -477,6 +569,10 @@ export const App: React.FC = () => {
             slPrice: currentPrice + offset * 0.5,
             openedAt: Date.now(),
           });
+          if (!res.ok) {
+            pushToast(res.error ?? 'Insufficient buying power.');
+            return;
+          }
           if (chartSettings.executionSounds) playTerminalBeep('trade');
           pushToast(`Sell 1 ${activeInstrument.symbol} @ ${currentPrice.toFixed(2)}`);
         }
@@ -568,21 +664,32 @@ export const App: React.FC = () => {
     chartSettings.invertScale,
     drawingsHidden,
     updateChartSettings,
+    activeLayoutId,
+    activeLayoutName,
+    saveLayout,
+    updateActiveLayoutSnapshot,
     toggleDrawingsHidden,
     setDrawingTool,
     addPosition,
     pushToast,
   ]);
 
-  // Load chart candles + provenance & subscribe live ticks
+  // Load chart candles + provenance & subscribe live ticks for Pane 0
+  const prevLoadedSymbolRef = useRef<string>(pane0Instrument.id);
   useEffect(() => {
     let active = true;
     let unsubscribe = () => {};
     setChartLoading(true);
+    // Keep existing bars visible during same-symbol timeframe switches to avoid blank flicker
+    if (prevLoadedSymbolRef.current !== pane0Instrument.id) {
+      prevLoadedSymbolRef.current = pane0Instrument.id;
+      setCandles([]);
+      setProvenance(undefined);
+    }
     setFeedStatus('connecting');
 
     loadHistoricalCandlesWithMeta(
-      activeInstrument,
+      pane0Instrument,
       timeframe,
       dataSource,
       lowBandwidth
@@ -595,7 +702,7 @@ export const App: React.FC = () => {
       setChartLoading(false);
 
       unsubscribe = subscribeLiveCandles(
-        activeInstrument,
+        pane0Instrument,
         timeframe,
         dataSource,
         lowBandwidth,
@@ -625,7 +732,7 @@ export const App: React.FC = () => {
       active = false;
       unsubscribe();
     };
-  }, [activeInstrument, timeframe, dataSource, lowBandwidth]);
+  }, [pane0Instrument, timeframe, dataSource, lowBandwidth]);
 
   // Bar Replay playback timer
   useEffect(() => {
@@ -644,92 +751,113 @@ export const App: React.FC = () => {
 
   // Background candle cache refresh for non-active alert symbols requiring OHLC
   useEffect(() => {
-    const extraSymbols = Array.from(
-      new Set(
-        alerts
-          .filter(
-            (a) =>
-              a.active &&
-              a.symbolId !== activeInstrument.id &&
-              (a.conditionType === 'indicator' || a.conditionType === 'volume')
-          )
-          .map((a) => a.symbolId)
-      )
-    );
-    if (extraSymbols.length === 0) return;
-    let mounted = true;
-    const refresh = async () => {
-      for (const sym of extraSymbols) {
-        const cache = alertCandlesCacheRef.current[sym];
-        if (cache && Date.now() - cache.fetchedAt < 25000) continue;
-        try {
-          const res = await loadHistoricalCandlesWithMeta(
-            getInstrumentById(sym),
-            timeframe,
-            dataSource,
-            lowBandwidth
-          );
-          if (mounted && res.candles.length > 0) {
-            alertCandlesCacheRef.current[sym] = {
-              fetchedAt: Date.now(),
-              candles: res.candles,
-            };
+      const extraSymbols = Array.from(
+        new Set(
+          alerts
+            .filter(
+              (a) =>
+                a.active &&
+                a.symbolId !== pane0Instrument.id &&
+                (a.conditionType === 'indicator' || a.conditionType === 'volume')
+            )
+            .map((a) => a.symbolId)
+        )
+      );
+      if (extraSymbols.length === 0) return;
+      let mounted = true;
+      const refresh = async () => {
+        for (const sym of extraSymbols) {
+          const cache = alertCandlesCacheRef.current[sym];
+          if (cache && Date.now() - cache.fetchedAt < 25000) continue;
+          try {
+            const res = await loadHistoricalCandlesWithMeta(
+              getInstrumentById(sym),
+              timeframe,
+              dataSource,
+              lowBandwidth
+            );
+            if (mounted && res.candles.length > 0) {
+              alertCandlesCacheRef.current[sym] = {
+                fetchedAt: Date.now(),
+                candles: res.candles,
+              };
+            }
+          } catch {
+            // ignore transient alert background fetch failures
           }
-        } catch {
-          // ignore transient alert background fetch failures
         }
-      }
-    };
-    refresh();
-    const timer = window.setInterval(refresh, 30000);
-    return () => {
-      mounted = false;
-      window.clearInterval(timer);
-    };
-  }, [alerts, activeInstrument.id, timeframe, dataSource, lowBandwidth]);
+      };
+      refresh();
+      const timer = window.setInterval(refresh, 30000);
+      return () => {
+        mounted = false;
+        window.clearInterval(timer);
+      };
+    }, [alerts, pane0Instrument.id, timeframe, dataSource, lowBandwidth]);
 
-  // Intelligent Multi-Symbol Alert Evaluator
-  useEffect(() => {
-    if (alerts.length === 0) return;
-    const now = Date.now();
+    // Intelligent Multi-Symbol Alert Evaluator
+    useEffect(() => {
+      if (alerts.length === 0) return;
+      const now = Date.now();
 
-    const triggerWebhook = async (
-      webhookUrl: string,
-      payload: Record<string, unknown>
-    ): Promise<string | undefined> => {
-      if (!webhookUrl) return undefined;
-      try {
-        const res = await fetch('/api/alerts/webhook', {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ url: webhookUrl, payload }),
-        });
-        const data = (await res.json().catch(() => ({}))) as { status?: number; error?: string };
-        return res.ok ? `HTTP ${data.status ?? 200}` : `Err: ${data.error ?? res.status}`;
-      } catch {
-        return 'Delivery failed';
-      }
-    };
+      const triggerWebhook = async (
+        webhookUrl: string,
+        payload: {
+          symbol: string;
+          alertName: string;
+          condition: string;
+          value: number;
+          triggeredAt: number;
+        }
+      ): Promise<string | undefined> => {
+        if (!webhookUrl) return undefined;
+        try {
+          const res = await fetch('/api/alerts/webhook', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ url: webhookUrl, ...payload }),
+          });
+          const data = (await res.json().catch(() => ({}))) as { status?: number; error?: string };
+          return res.ok ? `HTTP ${data.status ?? 200}` : `Err: ${data.error ?? res.status}`;
+        } catch {
+          return 'Delivery failed';
+        }
+      };
 
-    for (const al of alerts) {
-      if (!al.active) continue;
-      if (
-        al.frequency === 'once_per_minute' &&
-        al.lastTriggeredAt &&
-        now - al.lastTriggeredAt < 60000
-      ) {
-        continue;
-      }
+      for (const al of alerts) {
+        if (!al.active) continue;
+        if (
+          al.durationMonths > 0 &&
+          now > al.createdAt + al.durationMonths * 30 * 86400 * 1000
+        ) {
+          updateAlert({ ...al, active: false });
+          continue;
+        }
+        if (
+          al.frequency === 'once_per_minute' &&
+          al.lastTriggeredAt &&
+          now - al.lastTriggeredAt < 60000
+        ) {
+          continue;
+        }
 
-      const symCandles =
-        al.symbolId === activeInstrument.id
-          ? candles
-          : alertCandlesCacheRef.current[al.symbolId]?.candles ?? [];
+        const symCandles =
+          al.symbolId === pane0Instrument.id
+            ? candles
+            : alertCandlesCacheRef.current[al.symbolId]?.candles ?? [];
       const quote = quotes[al.symbolId];
+      const evalClosedBar = al.frequency === 'once_per_bar_close';
+      const evalCandles =
+        evalClosedBar && symCandles.length >= 2
+          ? symCandles.slice(0, symCandles.length - 1)
+          : symCandles;
 
       let curVal: number | null = null;
       let prevVal: number | null = null;
-      let barTime = symCandles.length > 0 ? symCandles[symCandles.length - 1].time : Math.floor(now / 60000);
+      const barTime =
+        evalCandles.length > 0
+          ? evalCandles[evalCandles.length - 1].time
+          : Math.floor(now / 60000);
 
       if (al.conditionType === 'pct_change') {
         if (quote) {
@@ -737,19 +865,19 @@ export const App: React.FC = () => {
           prevVal = quote.changePct24h;
         }
       } else if (al.conditionType === 'volume') {
-        if (symCandles.length >= 22) {
-          const last = symCandles[symCandles.length - 1];
-          const prev = symCandles[symCandles.length - 2];
-          const lookback = symCandles.slice(symCandles.length - 21, symCandles.length - 1);
+        if (evalCandles.length >= 22) {
+          const last = evalCandles[evalCandles.length - 1];
+          const prev = evalCandles[evalCandles.length - 2];
+          const lookback = evalCandles.slice(evalCandles.length - 21, evalCandles.length - 1);
           const avgVol = lookback.reduce((s, b) => s + b.volume, 0) / lookback.length;
           if (avgVol > 0) {
             curVal = last.volume / avgVol;
             prevVal = prev.volume / avgVol;
           }
         }
-      } else if (al.conditionType === 'indicator' && al.indicatorKey && symCandles.length >= 30) {
+      } else if (al.conditionType === 'indicator' && al.indicatorKey && evalCandles.length >= 30) {
         if (al.indicatorKey === 'macd') {
-          const pts = computeMACD(symCandles, 12, 26, 9);
+          const pts = computeMACD(evalCandles, 12, 26, 9);
           if (pts.length >= 2) {
             curVal = pts[pts.length - 1].histogram;
             prevVal = pts[pts.length - 2].histogram;
@@ -757,14 +885,14 @@ export const App: React.FC = () => {
         } else {
           const pts =
             al.indicatorKey === 'rsi14'
-              ? computeRSI(symCandles, 14)
+              ? computeRSI(evalCandles, 14)
               : al.indicatorKey === 'ema20'
-              ? computeEMA(symCandles, 20)
+              ? computeEMA(evalCandles, 20)
               : al.indicatorKey === 'cci20'
-              ? computeCCI(symCandles, 20)
+              ? computeCCI(evalCandles, 20)
               : al.indicatorKey === 'atr14'
-              ? computeATR(symCandles, 14)
-              : computeSMA(symCandles, 20);
+              ? computeATR(evalCandles, 14)
+              : computeSMA(evalCandles, 20);
           if (pts.length >= 2) {
             curVal = pts[pts.length - 1].value;
             prevVal = pts[pts.length - 2].value;
@@ -772,10 +900,10 @@ export const App: React.FC = () => {
         }
       } else {
         // 'price' or 'drawing'
-        if (symCandles.length >= 2) {
-          curVal = symCandles[symCandles.length - 1].close;
-          prevVal = symCandles[symCandles.length - 2].close;
-        } else if (quote) {
+        if (evalCandles.length >= 2) {
+          curVal = evalCandles[evalCandles.length - 1].close;
+          prevVal = evalCandles[evalCandles.length - 2].close;
+        } else if (!evalClosedBar && quote) {
           curVal = quote.price;
           prevVal = prevQuotePriceRef.current[al.symbolId] ?? quote.price;
         }
@@ -783,7 +911,7 @@ export const App: React.FC = () => {
 
       if (curVal === null || prevVal === null) continue;
 
-      if (al.frequency === 'once_per_bar_close' && al.lastBarTime === barTime) {
+      if (evalClosedBar && (symCandles.length < 3 || al.lastBarTime === barTime)) {
         continue;
       }
 
@@ -848,11 +976,10 @@ export const App: React.FC = () => {
         const entryId = `ah-${now}-${Math.random().toString(36).slice(2, 6)}`;
         if (al.webhookUrl) {
           triggerWebhook(al.webhookUrl, {
-            alertId: al.id,
-            name: al.name,
-            symbolId: al.symbolId,
-            conditionType: al.conditionType,
-            triggerValue: curVal,
+            symbol: al.symbolId,
+            alertName: al.name,
+            condition: `${al.conditionType} ${al.operator}`,
+            value: curVal,
             triggeredAt: now,
           }).then((whStatus) => {
             addAlertHistory({
@@ -887,7 +1014,7 @@ export const App: React.FC = () => {
     candles,
     quotes,
     alerts,
-    activeInstrument.id,
+    pane0Instrument.id,
     drawingsBySymbol,
     updateAlert,
     addAlertHistory,
@@ -935,7 +1062,7 @@ export const App: React.FC = () => {
       if (ord.status !== 'working') continue;
       if (processedExecIdsRef.current.has(`ord:${ord.id}`)) continue;
       const q = quotes[ord.symbolId];
-      const useBar = ord.symbolId === activeInstrument.id && lastActiveBar;
+      const useBar = ord.symbolId === pane0Instrument.id && lastActiveBar;
       const lo = useBar ? lastActiveBar.low : q?.price;
       const hi = useBar ? lastActiveBar.high : q?.price;
       const mark = useBar ? lastActiveBar.close : q?.price;
@@ -959,10 +1086,26 @@ export const App: React.FC = () => {
         ord.stopPrice !== undefined &&
         ord.limitPrice !== undefined
       ) {
-        const stopHit =
-          ord.side === 'long' ? hi >= ord.stopPrice : lo <= ord.stopPrice;
-        if (stopHit && lo <= ord.limitPrice && hi >= ord.limitPrice) {
-          filledPrice = ord.limitPrice;
+        let triggered = Boolean(ord.stopTriggered);
+        if (!triggered) {
+          const stopHit =
+            ord.side === 'long' ? hi >= ord.stopPrice : lo <= ord.stopPrice;
+          if (stopHit) {
+            triggered = true;
+            updatePendingOrder(ord.id, { stopTriggered: true });
+            if (chartSettings.tradeNotifications) {
+              pushToast(
+                `Stop triggered for ${ord.symbolId} — resting limit @ ${ord.limitPrice.toFixed(2)}`
+              );
+            }
+          }
+        }
+        if (triggered) {
+          if (ord.side === 'long' && lo <= ord.limitPrice) {
+            filledPrice = Math.min(ord.limitPrice, mark);
+          } else if (ord.side === 'short' && hi >= ord.limitPrice) {
+            filledPrice = Math.max(ord.limitPrice, mark);
+          }
         }
       }
 
@@ -981,7 +1124,7 @@ export const App: React.FC = () => {
     for (const pos of positions) {
       if (processedExecIdsRef.current.has(`pos:${pos.id}`)) continue;
       const q = quotes[pos.symbolId];
-      const useBar = pos.symbolId === activeInstrument.id && lastActiveBar;
+      const useBar = pos.symbolId === pane0Instrument.id && lastActiveBar;
       const lo = useBar ? lastActiveBar.low : q?.price;
       const hi = useBar ? lastActiveBar.high : q?.price;
       if (lo === undefined || hi === undefined) continue;
@@ -1021,7 +1164,8 @@ export const App: React.FC = () => {
     quotes,
     pendingOrders,
     positions,
-    activeInstrument.id,
+    pane0Instrument.id,
+    updatePendingOrder,
     fillPendingOrder,
     closePosition,
     chartSettings.executionSounds,
@@ -1148,6 +1292,26 @@ export const App: React.FC = () => {
     );
     pushToast(`Replay Closed: ${realizedPnl >= 0 ? '+' : ''}$${realizedPnl.toFixed(2)}`);
   };
+
+  const handleAutoLoadEarlierBars = useCallback(async () => {
+    if (replayActive || candles.length === 0 || loadingEarlier || pane0Instrument.provider !== 'binance') {
+      return;
+    }
+    setLoadingEarlier(true);
+    try {
+      const earlier = await loadEarlierCandles(
+        pane0Instrument,
+        timeframe,
+        dataSource,
+        candles[0].time
+      );
+      if (earlier.length > 0) {
+        setCandles((prev) => normalizeCandles([...earlier, ...prev]));
+      }
+    } finally {
+      setLoadingEarlier(false);
+    }
+  }, [replayActive, candles, loadingEarlier, pane0Instrument, timeframe, dataSource]);
 
   const handleLoadEarlierReplayBars = async () => {
     if (candles.length === 0 || loadingEarlier) return;
@@ -1293,7 +1457,7 @@ export const App: React.FC = () => {
           {toastMessages.map((tm) => (
             <div
               key={tm.id}
-              className="pointer-events-auto flex items-center gap-2 px-3 py-2.5 rounded-[var(--radius-md)] glass-menu border border-[var(--color-accent)]/60 text-[13px]"
+              className="pointer-events-auto tv-animate-toast flex items-center gap-2 px-3 py-2.5 rounded-[var(--radius-md)] glass-menu border border-[var(--color-accent)]/60 text-[13px]"
             >
               <Bell className="w-4 h-4 text-[var(--color-accent)] shrink-0" />
               <span className="flex-1 min-w-0 truncate">{tm.text}</span>
@@ -1369,10 +1533,10 @@ export const App: React.FC = () => {
             }`}
           >
             <ChartWorkspace
-              instrument={activeInstrument}
+              instrument={pane0Instrument}
               candles={displayCandles}
               loading={chartLoading}
-              quote={quotes[activeInstrument.id]}
+              quote={quotes[pane0Instrument.id]}
               provenance={provenance}
               fitSignal={fitSignal}
               zoomRequest={zoomRequest}
@@ -1381,7 +1545,12 @@ export const App: React.FC = () => {
               isActivePane={activePaneIdx === 0}
               isSplitPane={paneCount > 1}
               isMaximizedPane={maximizedPaneIdx === 0}
-              onChangePaneSymbol={(sym) => setActiveSymbol(sym)}
+              onChangePaneSymbol={(sym) => {
+                setSplitSymbol(0, sym);
+                if (activePaneIdx === 0 || splitMode === '1x1') {
+                  setActiveSymbol(sym);
+                }
+              }}
               syncedCrosshairTime={
                 syncCrosshair && paneCount > 1 && crosshairSync.sourcePane !== 0
                   ? crosshairSync.time
@@ -1389,7 +1558,10 @@ export const App: React.FC = () => {
               }
               onCrosshairTimeChange={(t) => handlePaneCrosshairChange(0, t)}
               replayTrades={replayActive ? replayTrades : []}
-              onFocusPane={() => setActivePaneIdx(0)}
+              onFocusPane={() => {
+                setActivePaneIdx(0);
+                setActiveSymbol(pane0Symbol);
+              }}
               onToggleMaximizePane={() =>
                 setMaximizedPaneIdx((cur) => (cur === 0 ? null : 0))
               }
@@ -1399,7 +1571,10 @@ export const App: React.FC = () => {
                 setAlertsOpen(true);
               }}
               onOpenOrderTicket={(p) =>
-                setOrderTicketState({ open: true, initialPrice: p ?? (currentPrice || undefined) })
+                setOrderTicketState({
+                  open: true,
+                  initialPrice: p ?? (quotes[pane0Instrument.id]?.price || currentPrice || undefined),
+                })
               }
               onResetView={() => setFitSignal((n) => n + 1)}
               onOpenObjectTree={() => setObjectTreeOpen(true)}
@@ -1408,6 +1583,7 @@ export const App: React.FC = () => {
                 setSettingsOpen(true);
               }}
               onNotify={pushToast}
+              onLoadEarlierHistory={handleAutoLoadEarlierBars}
               replayActive={replayActive}
             />
           </div>
@@ -1634,7 +1810,7 @@ export const App: React.FC = () => {
         {watchlistOpen && (
           <div className="md:hidden fixed inset-0 top-11 z-40 flex justify-end glass-backdrop touch-none overflow-hidden">
             <div className="flex-1" onClick={() => setWatchlistOpen(false)} />
-            <div className="h-full w-[88vw] max-w-[380px] touch-auto overscroll-contain">
+            <div className="h-full w-[88vw] max-w-[380px] touch-auto overscroll-contain tv-animate-drawer-right">
               <WatchlistPanel
                 quotes={quotes}
                 activeCandles={displayCandles}
@@ -1731,6 +1907,8 @@ export const App: React.FC = () => {
         open={objectTreeOpen}
         symbolId={activeInstrument.id}
         symbolLabel={activeInstrument.symbol}
+        quotes={quotes}
+        currentPrice={currentPrice}
         onClose={() => setObjectTreeOpen(false)}
         onOpenSettingsTab={(tab) => {
           setSettingsTab(tab);

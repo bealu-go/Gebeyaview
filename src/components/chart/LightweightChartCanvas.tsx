@@ -69,6 +69,9 @@ import {
 } from '../../utils/timezone';
 import { DrawingOverlayCanvas } from './DrawingOverlayCanvas';
 
+const TV_CHART_FONT =
+  "'Plus Jakarta Sans', -apple-system, BlinkMacSystemFont, 'Trebuchet MS', sans-serif";
+
 interface LightweightChartCanvasProps {
   symbolId: string;
   symbolLabel?: string;
@@ -120,6 +123,7 @@ interface LightweightChartCanvasProps {
   onQuickAlert?: (price: number) => void;
   onOpenSymbolSettings?: () => void;
   onOpenOrderTicketAtPrice?: (price: number) => void;
+  onLoadEarlierHistory?: () => void;
 }
 
 const WEEKDAYS = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'];
@@ -262,6 +266,7 @@ export const LightweightChartCanvas: React.FC<LightweightChartCanvasProps> = ({
   onQuickAlert,
   onOpenSymbolSettings,
   onOpenOrderTicketAtPrice,
+  onLoadEarlierHistory,
 }) => {
   const mainContainerRef = useRef<HTMLDivElement>(null);
   const rsiContainerRef = useRef<HTMLDivElement>(null);
@@ -330,17 +335,12 @@ export const LightweightChartCanvas: React.FC<LightweightChartCanvasProps> = ({
   const aoSeriesRef = useRef<ISeriesApi<'Histogram'> | null>(null);
 
   const candlesRef = useRef<Candle[]>(candles);
-  candlesRef.current = candles;
-  const onCrosshairTimeChangeRef = useRef(onCrosshairTimeChange);
-  onCrosshairTimeChangeRef.current = onCrosshairTimeChange;
-  const isExternalCrosshairRef = useRef(false);
 
   const sessionCandles = useMemo(() => {
     if (
       chartSettings.dataAdjustment === 'regular' &&
       !chartSettings.showExtendedHours &&
-      assetClass &&
-      assetClass !== 'Crypto' &&
+      assetClass === 'Stocks' &&
       timeframeSeconds < 86400 &&
       candles.length > 0
     ) {
@@ -354,6 +354,15 @@ export const LightweightChartCanvas: React.FC<LightweightChartCanvasProps> = ({
     return candles;
   }, [candles, chartSettings.dataAdjustment, chartSettings.showExtendedHours, assetClass, timeframeSeconds]);
 
+  candlesRef.current = sessionCandles;
+
+  const onCrosshairTimeChangeRef = useRef(onCrosshairTimeChange);
+  onCrosshairTimeChangeRef.current = onCrosshairTimeChange;
+  const onLoadEarlierHistoryRef = useRef(onLoadEarlierHistory);
+  onLoadEarlierHistoryRef.current = onLoadEarlierHistory;
+  const lastLoadEarlierAtRef = useRef<number>(0);
+  const isExternalCrosshairRef = useRef(false);
+
   const transformedCandles = useMemo(
     () => transformCandlesForType(sessionCandles, chartType),
     [sessionCandles, chartType]
@@ -361,20 +370,20 @@ export const LightweightChartCanvas: React.FC<LightweightChartCanvasProps> = ({
 
   const themeColors = useMemo(() => {
     const dark = theme === 'dark';
-    const defaultBg = dark ? '#0b0e14' : '#ffffff';
-    const defaultBg2 = dark ? '#131722' : '#eef2f7';
+    const defaultBg = dark ? '#131722' : '#ffffff';
+    const defaultBg2 = dark ? '#1e222d' : '#f0f3fa';
     const fallbackGrid =
       chartSettings.gridColor ||
-      (dark ? 'rgba(38, 47, 66, 0.42)' : 'rgba(214, 220, 230, 0.55)');
+      (dark ? 'rgba(42, 46, 57, 0.55)' : 'rgba(42, 46, 57, 0.08)');
     return {
       bg: chartSettings.customBgColor || defaultBg,
       bg2: chartSettings.customBgColor2 || defaultBg2,
-      text: chartSettings.scaleTextColor || (dark ? '#9aa3b5' : '#4c5567'),
+      text: chartSettings.scaleTextColor || (dark ? '#787b86' : '#4c525e'),
       vertGrid: chartSettings.vertGridColor || fallbackGrid,
       horzGrid: chartSettings.horzGridColor || fallbackGrid,
-      border: dark ? '#1e2534' : '#e5e9f0',
-      crosshair: chartSettings.crosshairColor || (dark ? '#687287' : '#788296'),
-      crossLabel: dark ? '#252e42' : '#1e2534',
+      border: dark ? '#2a2e39' : '#e0e3eb',
+      crosshair: chartSettings.crosshairColor || (dark ? '#758696' : '#9598a1'),
+      crossLabel: dark ? '#2a2e39' : '#131722',
     };
   }, [
     theme,
@@ -405,18 +414,39 @@ export const LightweightChartCanvas: React.FC<LightweightChartCanvasProps> = ({
     [scripts]
   );
 
-  // Create main chart instance once (attributionLogo: false ensures no TradingView logo)
+  const enabledScriptsKey = useMemo(
+    () =>
+      enabledScripts
+        .map((s) => `${s.id}:${Math.max(1, Math.min(4, s.code.split('\n').length))}`)
+        .join('|'),
+    [enabledScripts]
+  );
+
+  const lastSyncMetaRef = useRef<{
+    series: unknown;
+    symbolId: string;
+    timeframe: Timeframe;
+    chartType: ChartType;
+    len: number;
+    firstTime: number;
+    lastTime: number;
+    colorBasedOnPrevClose: boolean;
+  } | null>(null);
+  const lastFramedKeyRef = useRef<string>('');
+  const lastFitSeqRef = useRef<number>(fitSignal);
+
+  // Create main chart instance once (attributionLogo: false ensures no watermark)
   useEffect(() => {
     const el = mainContainerRef.current;
     if (!el) return;
 
     const chart = createChart(el, {
-      width: el.clientWidth,
-      height: el.clientHeight,
+      width: Math.max(100, el.clientWidth),
+      height: Math.max(100, el.clientHeight),
       layout: {
         background: layoutBg,
         textColor: themeColors.text,
-        fontFamily: "'JetBrains Mono', monospace",
+        fontFamily: TV_CHART_FONT,
         fontSize: chartSettings.scaleFontSize,
         attributionLogo: false,
       },
@@ -487,11 +517,13 @@ export const LightweightChartCanvas: React.FC<LightweightChartCanvasProps> = ({
     setMainChartApi(chart);
 
     const ro = new ResizeObserver(() => {
-      if (!mainContainerRef.current) return;
-      chart.applyOptions({
-        width: mainContainerRef.current.clientWidth,
-        height: mainContainerRef.current.clientHeight,
-      });
+      const container = mainContainerRef.current;
+      if (!container) return;
+      const w = container.clientWidth;
+      const h = container.clientHeight;
+      if (w > 0 && h > 0) {
+        chart.applyOptions({ width: w, height: h });
+      }
     });
     ro.observe(el);
 
@@ -516,8 +548,21 @@ export const LightweightChartCanvas: React.FC<LightweightChartCanvasProps> = ({
 
     chart.subscribeCrosshairMove(handleCrosshair);
 
+    const handleVisibleRange = (range: { from: number; to: number } | null) => {
+      if (!range || candlesRef.current.length === 0) return;
+      if (range.from < 8) {
+        const now = Date.now();
+        if (now - lastLoadEarlierAtRef.current > 2500) {
+          lastLoadEarlierAtRef.current = now;
+          onLoadEarlierHistoryRef.current?.();
+        }
+      }
+    };
+    chart.timeScale().subscribeVisibleLogicalRangeChange(handleVisibleRange);
+
     return () => {
       chart.unsubscribeCrosshairMove(handleCrosshair);
+      chart.timeScale().unsubscribeVisibleLogicalRangeChange(handleVisibleRange);
       ro.disconnect();
       chart.remove();
       mainChartRef.current = null;
@@ -563,6 +608,7 @@ export const LightweightChartCanvas: React.FC<LightweightChartCanvasProps> = ({
       layout: {
         background: layoutBg,
         textColor: themeColors.text,
+        fontFamily: TV_CHART_FONT,
         fontSize: chartSettings.scaleFontSize,
         attributionLogo: false,
       },
@@ -581,8 +627,6 @@ export const LightweightChartCanvas: React.FC<LightweightChartCanvasProps> = ({
       timeScale: {
         borderColor: themeColors.border,
         secondsVisible: chartSettings.showSeconds,
-        rightOffset: chartSettings.rightOffsetBars,
-        barSpacing: chartSettings.barSpacing,
         tickMarkFormatter: buildTickFormatter(timezoneId, chartSettings),
       },
       rightPriceScale: {
@@ -643,6 +687,16 @@ export const LightweightChartCanvas: React.FC<LightweightChartCanvasProps> = ({
       },
     });
   }, [layoutBg, themeColors, timezoneId, chartSettings, showVolume, drawingTool, compareSymbols]);
+
+  // Apply barSpacing and rightOffset only when explicitly adjusted in settings
+  useEffect(() => {
+    const chart = mainChartRef.current;
+    if (!chart) return;
+    chart.timeScale().applyOptions({
+      rightOffset: chartSettings.rightOffsetBars,
+      barSpacing: chartSettings.barSpacing,
+    });
+  }, [chartSettings.barSpacing, chartSettings.rightOffsetBars]);
 
   // Fetch comparison symbol candles
   useEffect(() => {
@@ -707,7 +761,7 @@ export const LightweightChartCanvas: React.FC<LightweightChartCanvasProps> = ({
       },
     });
 
-    const minTime = candles.length > 0 ? candles[0].time : 0;
+    const minTime = sessionCandles.length > 0 ? sessionCandles[0].time : 0;
     for (const [symId, cmp] of activeMap.entries()) {
       let ser = compareSeriesRef.current.get(symId);
       if (!ser) {
@@ -731,7 +785,7 @@ export const LightweightChartCanvas: React.FC<LightweightChartCanvasProps> = ({
     compareSymbols,
     compareCandlesMap,
     timeframe,
-    candles,
+    sessionCandles,
     chartSettings.marginTop,
     chartSettings.marginBottom,
     chartSettings.scalesStackMode,
@@ -739,7 +793,7 @@ export const LightweightChartCanvas: React.FC<LightweightChartCanvasProps> = ({
     mainChartApi,
   ]);
 
-  // Rebuild main & overlay series
+  // Rebuild main & overlay series only when series topology actually changes
   useEffect(() => {
     const chart = mainChartRef.current;
     if (!chart) return;
@@ -783,6 +837,7 @@ export const LightweightChartCanvas: React.FC<LightweightChartCanvasProps> = ({
     }
     scriptLinesRef.current = [];
     priceLinesRef.current = [];
+    lastSyncMetaRef.current = null;
 
     const scaleId = chartSettings.scalePosition;
     const indicatorScaleId =
@@ -967,7 +1022,6 @@ export const LightweightChartCanvas: React.FC<LightweightChartCanvasProps> = ({
         supertrendRef.current = addOverlayLine(indicatorColors.supertrend, LineStyle.Solid, 2);
       }
 
-      // Enabled custom AST formula script lines
       const scriptPalette = ['#f59e0b', '#06b6d4', '#ec4899', '#84cc16'];
       let colorIdx = 0;
       for (const sc of enabledScripts) {
@@ -980,38 +1034,16 @@ export const LightweightChartCanvas: React.FC<LightweightChartCanvasProps> = ({
         }
       }
     }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [
     indicatorsHidden,
     chartType,
     showVolume,
     chartSettings.scalePosition,
     chartSettings.scalesStackMode,
-    chartSettings.showSymbolScaleLabel,
-    chartSettings.symbolLabelFormat,
     chartSettings.lockPriceToBarRatio,
-    symbolId,
-    symbolLabel,
-    displayName,
-    chartSettings.bodyVisible,
-    chartSettings.upColor,
-    chartSettings.downColor,
-    chartSettings.borderVisible,
-    chartSettings.borderUpColor,
-    chartSettings.borderDownColor,
-    chartSettings.wickVisible,
-    chartSettings.wickUpColor,
-    chartSettings.wickDownColor,
-    chartSettings.showLastPriceLine,
-    chartSettings.lastPriceLineColor,
-    chartSettings.lastPriceLineStyle,
-    chartSettings.showLastPriceLabel,
-    chartSettings.showIndicatorScaleLabels,
     chartSettings.scalePriceOnly,
-    chartSettings.scaleMode,
-    chartSettings.invertScale,
-    chartSettings.autoScale,
-    chartSettings.marginTop,
-    chartSettings.marginBottom,
+    symbolId,
     indicators.sma20,
     indicators.sma50,
     indicators.sma200,
@@ -1026,22 +1058,171 @@ export const LightweightChartCanvas: React.FC<LightweightChartCanvasProps> = ({
     indicators.vwap,
     indicators.psar,
     indicators.supertrend,
+    enabledScriptsKey,
+  ]);
+
+  // Apply series & indicator color/visibility tweaks in-place without rebuilding series
+  useEffect(() => {
+    const ser = mainSeriesRef.current;
+    if (!ser) return;
+
+    const seriesAxisTitle = chartSettings.showSymbolScaleLabel
+      ? chartSettings.symbolLabelFormat === 'name'
+        ? displayName || symbolLabel || symbolId
+        : symbolLabel || symbolId
+      : '';
+    const bodyUp = chartSettings.bodyVisible ? chartSettings.upColor : 'transparent';
+    const bodyDown = chartSettings.bodyVisible ? chartSettings.downColor : 'transparent';
+
+    const commonOpts = {
+      title: seriesAxisTitle,
+      priceLineVisible: chartSettings.showLastPriceLine,
+      priceLineColor: chartSettings.lastPriceLineColor || undefined,
+      priceLineStyle: mapLineStyle(chartSettings.lastPriceLineStyle),
+      lastValueVisible: chartSettings.showLastPriceLabel,
+    };
+
+    if (
+      chartType === 'candles' ||
+      chartType === 'heikin_ashi' ||
+      chartType === 'renko' ||
+      chartType === 'kagi' ||
+      chartType === 'line_break'
+    ) {
+      (ser as ISeriesApi<'Candlestick'>).applyOptions({
+        ...commonOpts,
+        upColor: bodyUp,
+        downColor: bodyDown,
+        borderVisible: chartSettings.borderVisible,
+        borderUpColor: chartSettings.borderUpColor,
+        borderDownColor: chartSettings.borderDownColor,
+        wickVisible: chartSettings.wickVisible,
+        wickUpColor: chartSettings.wickUpColor,
+        wickDownColor: chartSettings.wickDownColor,
+      });
+    } else if (chartType === 'hollow') {
+      (ser as ISeriesApi<'Candlestick'>).applyOptions({
+        ...commonOpts,
+        upColor: 'transparent',
+        downColor: bodyDown,
+        borderVisible: true,
+        borderUpColor: chartSettings.borderUpColor || chartSettings.upColor,
+        borderDownColor: chartSettings.borderDownColor || chartSettings.downColor,
+        wickVisible: chartSettings.wickVisible,
+        wickUpColor: chartSettings.wickUpColor || chartSettings.upColor,
+        wickDownColor: chartSettings.wickDownColor || chartSettings.downColor,
+      });
+    } else if (chartType === 'bar') {
+      (ser as ISeriesApi<'Bar'>).applyOptions({
+        ...commonOpts,
+        upColor: chartSettings.upColor,
+        downColor: chartSettings.downColor,
+      });
+    } else {
+      ser.applyOptions(commonOpts);
+    }
+
+    const syncOverlay = (ref: React.MutableRefObject<ISeriesApi<'Line'> | null>, color: string) => {
+      ref.current?.applyOptions({
+        color,
+        lastValueVisible: chartSettings.showIndicatorScaleLabels,
+      });
+    };
+    syncOverlay(sma20Ref, indicatorColors.sma20);
+    syncOverlay(sma50Ref, indicatorColors.sma50);
+    syncOverlay(sma200Ref, indicatorColors.sma200);
+    syncOverlay(ema9Ref, indicatorColors.ema9);
+    syncOverlay(ema20Ref, indicatorColors.ema20);
+    syncOverlay(ema50Ref, indicatorColors.ema50);
+    syncOverlay(wma20Ref, indicatorColors.wma20);
+    syncOverlay(hma20Ref, indicatorColors.hma20);
+    syncOverlay(vwapRef, indicatorColors.vwap);
+    syncOverlay(bbUpperRef, indicatorColors.bollinger);
+    syncOverlay(bbLowerRef, indicatorColors.bollinger);
+    syncOverlay(kcUpperRef, indicatorColors.keltner);
+    syncOverlay(kcLowerRef, indicatorColors.keltner);
+    syncOverlay(dcUpperRef, indicatorColors.donchian);
+    syncOverlay(dcLowerRef, indicatorColors.donchian);
+    syncOverlay(psarRef, indicatorColors.psar);
+    syncOverlay(supertrendRef, indicatorColors.supertrend);
+  }, [
+    chartType,
+    symbolId,
+    symbolLabel,
+    displayName,
+    chartSettings.showSymbolScaleLabel,
+    chartSettings.symbolLabelFormat,
+    chartSettings.bodyVisible,
+    chartSettings.upColor,
+    chartSettings.downColor,
+    chartSettings.borderVisible,
+    chartSettings.borderUpColor,
+    chartSettings.borderDownColor,
+    chartSettings.wickVisible,
+    chartSettings.wickUpColor,
+    chartSettings.wickDownColor,
+    chartSettings.showLastPriceLine,
+    chartSettings.lastPriceLineColor,
+    chartSettings.lastPriceLineStyle,
+    chartSettings.showLastPriceLabel,
+    chartSettings.showIndicatorScaleLabels,
     indicatorColors,
-    enabledScripts,
   ]);
 
   // Populate main chart data, overlays, price lines, and custom script curves
   useEffect(() => {
     const mainSeries = mainSeriesRef.current;
-    if (!mainSeries || transformedCandles.length === 0) return;
+    if (!mainSeries) return;
+    if (transformedCandles.length === 0) {
+      mainSeries.setData([]);
+      try {
+        mainSeries.setMarkers([]);
+      } catch {
+        // ignore
+      }
+      volumeSeriesRef.current?.setData([]);
+      sma20Ref.current?.setData([]);
+      sma50Ref.current?.setData([]);
+      sma200Ref.current?.setData([]);
+      ema9Ref.current?.setData([]);
+      ema20Ref.current?.setData([]);
+      ema50Ref.current?.setData([]);
+      wma20Ref.current?.setData([]);
+      hma20Ref.current?.setData([]);
+      vwapRef.current?.setData([]);
+      bbUpperRef.current?.setData([]);
+      bbLowerRef.current?.setData([]);
+      kcUpperRef.current?.setData([]);
+      kcLowerRef.current?.setData([]);
+      dcUpperRef.current?.setData([]);
+      dcLowerRef.current?.setData([]);
+      psarRef.current?.setData([]);
+      supertrendRef.current?.setData([]);
+      for (const ser of scriptLinesRef.current) {
+        ser?.setData([]);
+      }
+      for (const pl of priceLinesRef.current) {
+        try {
+          mainSeries.removePriceLine(pl);
+        } catch {
+          // ignore
+        }
+      }
+      priceLinesRef.current = [];
+      lastSyncMetaRef.current = null;
+      return;
+    }
 
     const lastPrice = transformedCandles[transformedCandles.length - 1].close;
     const precMode = chartSettings.precisionMode;
+    const numericPrec = Number(precMode);
     const minMove = precMode.startsWith('1/')
       ? 1 / (Number(precMode.slice(2)) || 8)
       : precMode === 'auto'
       ? Math.pow(10, -precisionFor(lastPrice))
-      : Math.pow(10, -Math.min(15, Number(precMode)));
+      : Number.isFinite(numericPrec)
+      ? Math.pow(10, -Math.min(15, Math.max(0, Math.round(numericPrec))))
+      : Math.pow(10, -precisionFor(lastPrice));
 
     mainSeries.applyOptions({
       priceFormat: {
@@ -1072,7 +1253,92 @@ export const LightweightChartCanvas: React.FC<LightweightChartCanvasProps> = ({
         : { autoscaleInfoProvider: undefined }),
     });
 
-    if (
+    const prevSync = lastSyncMetaRef.current;
+    const isDiscreteDerivedType =
+      chartType === 'renko' ||
+      chartType === 'kagi' ||
+      chartType === 'line_break' ||
+      chartType === 'baseline';
+
+    const sanitizedCandles = transformedCandles.filter(
+      (c) =>
+        Number.isFinite(c.time) &&
+        Number.isFinite(c.open) &&
+        Number.isFinite(c.high) &&
+        Number.isFinite(c.low) &&
+        Number.isFinite(c.close)
+    );
+    if (sanitizedCandles.length === 0) return;
+
+    const firstTime = sanitizedCandles[0].time;
+    const lastBar = sanitizedCandles[sanitizedCandles.length - 1];
+    const prevRaw = sanitizedCandles.length > 1 ? sanitizedCandles[sanitizedCandles.length - 2] : lastBar;
+
+    const canIncrementalUpdate =
+      Boolean(prevSync) &&
+      !isDiscreteDerivedType &&
+      prevSync!.series === mainSeries &&
+      prevSync!.symbolId === symbolId &&
+      prevSync!.timeframe === timeframe &&
+      prevSync!.chartType === chartType &&
+      prevSync!.colorBasedOnPrevClose === chartSettings.colorBasedOnPrevClose &&
+      prevSync!.firstTime === firstTime &&
+      sanitizedCandles.length >= prevSync!.len &&
+      sanitizedCandles.length <= prevSync!.len + 1 &&
+      lastBar.time >= prevSync!.lastTime;
+
+    if (canIncrementalUpdate) {
+      if (
+        chartType === 'candles' ||
+        chartType === 'hollow' ||
+        chartType === 'bar' ||
+        chartType === 'heikin_ashi'
+      ) {
+        const usePrevClose = chartSettings.colorBasedOnPrevClose;
+        const isUp = usePrevClose ? lastBar.close >= prevRaw.close : lastBar.close >= lastBar.open;
+        if (!usePrevClose) {
+          (mainSeries as ISeriesApi<'Candlestick' | 'Bar'>).update({
+            time: lastBar.time as Time,
+            open: lastBar.open,
+            high: Math.max(lastBar.high, lastBar.open, lastBar.close),
+            low: Math.min(lastBar.low, lastBar.open, lastBar.close),
+            close: lastBar.close,
+          });
+        } else {
+          const bodyClr = chartSettings.bodyVisible
+            ? isUp
+              ? chartSettings.upColor
+              : chartSettings.downColor
+            : 'transparent';
+          (mainSeries as ISeriesApi<'Candlestick' | 'Bar'>).update({
+            time: lastBar.time as Time,
+            open: lastBar.open,
+            high: Math.max(lastBar.high, lastBar.open, lastBar.close),
+            low: Math.min(lastBar.low, lastBar.open, lastBar.close),
+            close: lastBar.close,
+            color: chartType === 'hollow' && isUp ? 'transparent' : bodyClr,
+            borderColor: isUp ? chartSettings.borderUpColor : chartSettings.borderDownColor,
+            wickColor: isUp ? chartSettings.wickUpColor : chartSettings.wickDownColor,
+          });
+        }
+      } else {
+        (mainSeries as ISeriesApi<'Line' | 'Area'>).update({
+          time: lastBar.time as Time,
+          value: lastBar.close,
+        });
+      }
+
+      if (volumeSeriesRef.current) {
+        const rawVol = Number.isFinite(lastBar.volume) && lastBar.volume >= 0 ? lastBar.volume : 0;
+        const rawCandle = sessionCandles[sessionCandles.length - 1];
+        const barUp = rawCandle ? rawCandle.close >= rawCandle.open : lastBar.close >= lastBar.open;
+        volumeSeriesRef.current.update({
+          time: lastBar.time as Time,
+          value: rawVol,
+          color: barUp ? `${chartSettings.upColor}55` : `${chartSettings.downColor}55`,
+        });
+      }
+    } else if (
       chartType === 'candles' ||
       chartType === 'hollow' ||
       chartType === 'bar' ||
@@ -1083,15 +1349,17 @@ export const LightweightChartCanvas: React.FC<LightweightChartCanvasProps> = ({
     ) {
       const usePrevClose = chartSettings.colorBasedOnPrevClose;
       (mainSeries as ISeriesApi<'Candlestick' | 'Bar'>).setData(
-        transformedCandles.map((c, idx) => {
-          const prevC = idx > 0 ? transformedCandles[idx - 1].close : c.open;
+        sanitizedCandles.map((c, idx) => {
+          const prevC = idx > 0 ? sanitizedCandles[idx - 1].close : c.open;
           const isUp = usePrevClose ? c.close >= prevC : c.close >= c.open;
+          const high = Math.max(c.high, c.open, c.close);
+          const low = Math.min(c.low, c.open, c.close);
           if (!usePrevClose) {
             return {
               time: c.time as Time,
               open: c.open,
-              high: c.high,
-              low: c.low,
+              high,
+              low,
               close: c.close,
             };
           }
@@ -1103,8 +1371,8 @@ export const LightweightChartCanvas: React.FC<LightweightChartCanvasProps> = ({
           return {
             time: c.time as Time,
             open: c.open,
-            high: c.high,
-            low: c.low,
+            high,
+            low,
             close: c.close,
             color: chartType === 'hollow' && isUp ? 'transparent' : bodyClr,
             borderColor: isUp ? chartSettings.borderUpColor : chartSettings.borderDownColor,
@@ -1114,28 +1382,59 @@ export const LightweightChartCanvas: React.FC<LightweightChartCanvasProps> = ({
       );
     } else if (chartType === 'baseline') {
       (mainSeries as ISeriesApi<'Baseline'>).applyOptions({
-        baseValue: { type: 'price', price: transformedCandles[0].close },
+        baseValue: { type: 'price', price: sanitizedCandles[0].close },
       });
       (mainSeries as ISeriesApi<'Baseline'>).setData(
-        transformedCandles.map((c) => ({
+        sanitizedCandles.map((c) => ({
           time: c.time as Time,
           value: c.close,
         }))
       );
     } else {
       (mainSeries as ISeriesApi<'Line' | 'Area'>).setData(
-        transformedCandles.map((c) => ({
+        sanitizedCandles.map((c) => ({
           time: c.time as Time,
           value: c.close,
         }))
       );
     }
 
-    if (volumeSeriesRef.current) {
+    const prependedBars =
+      prevSync &&
+      prevSync.series === mainSeries &&
+      prevSync.symbolId === symbolId &&
+      prevSync.timeframe === timeframe &&
+      firstTime < prevSync.firstTime &&
+      sanitizedCandles.length > prevSync.len
+        ? sanitizedCandles.length - prevSync.len
+        : 0;
+
+    lastSyncMetaRef.current = {
+      series: mainSeries,
+      symbolId,
+      timeframe,
+      chartType,
+      len: sanitizedCandles.length,
+      firstTime,
+      lastTime: lastBar.time,
+      colorBasedOnPrevClose: chartSettings.colorBasedOnPrevClose,
+    };
+
+    if (prependedBars > 0 && mainChartRef.current) {
+      const curRange = mainChartRef.current.timeScale().getVisibleLogicalRange();
+      if (curRange) {
+        mainChartRef.current.timeScale().setVisibleLogicalRange({
+          from: curRange.from + prependedBars,
+          to: curRange.to + prependedBars,
+        });
+      }
+    }
+
+    if (volumeSeriesRef.current && !canIncrementalUpdate) {
       volumeSeriesRef.current.setData(
-        candles.map((c) => ({
+        sanitizedCandles.map((c) => ({
           time: c.time as Time,
-          value: c.volume,
+          value: Number.isFinite(c.volume) && c.volume >= 0 ? c.volume : 0,
           color:
             c.close >= c.open
               ? `${chartSettings.upColor}55`
@@ -1146,51 +1445,51 @@ export const LightweightChartCanvas: React.FC<LightweightChartCanvasProps> = ({
 
     if (sma20Ref.current) {
       sma20Ref.current.setData(
-        computeSMA(candles, 20).map((p) => ({ time: p.time as Time, value: p.value }))
+        computeSMA(sessionCandles, 20).map((p) => ({ time: p.time as Time, value: p.value }))
       );
     }
     if (sma50Ref.current) {
       sma50Ref.current.setData(
-        computeSMA(candles, 50).map((p) => ({ time: p.time as Time, value: p.value }))
+        computeSMA(sessionCandles, 50).map((p) => ({ time: p.time as Time, value: p.value }))
       );
     }
     if (sma200Ref.current) {
       sma200Ref.current.setData(
-        computeSMA(candles, 200).map((p) => ({ time: p.time as Time, value: p.value }))
+        computeSMA(sessionCandles, 200).map((p) => ({ time: p.time as Time, value: p.value }))
       );
     }
     if (ema9Ref.current) {
       ema9Ref.current.setData(
-        computeEMA(candles, 9).map((p) => ({ time: p.time as Time, value: p.value }))
+        computeEMA(sessionCandles, 9).map((p) => ({ time: p.time as Time, value: p.value }))
       );
     }
     if (ema20Ref.current) {
       ema20Ref.current.setData(
-        computeEMA(candles, 20).map((p) => ({ time: p.time as Time, value: p.value }))
+        computeEMA(sessionCandles, 20).map((p) => ({ time: p.time as Time, value: p.value }))
       );
     }
     if (ema50Ref.current) {
       ema50Ref.current.setData(
-        computeEMA(candles, 50).map((p) => ({ time: p.time as Time, value: p.value }))
+        computeEMA(sessionCandles, 50).map((p) => ({ time: p.time as Time, value: p.value }))
       );
     }
     if (wma20Ref.current) {
       wma20Ref.current.setData(
-        computeWMA(candles, 20).map((p) => ({ time: p.time as Time, value: p.value }))
+        computeWMA(sessionCandles, 20).map((p) => ({ time: p.time as Time, value: p.value }))
       );
     }
     if (hma20Ref.current) {
       hma20Ref.current.setData(
-        computeHMA(candles, 20).map((p) => ({ time: p.time as Time, value: p.value }))
+        computeHMA(sessionCandles, 20).map((p) => ({ time: p.time as Time, value: p.value }))
       );
     }
     if (vwapRef.current) {
       vwapRef.current.setData(
-        computeVWAP(candles).map((p) => ({ time: p.time as Time, value: p.value }))
+        computeVWAP(sessionCandles).map((p) => ({ time: p.time as Time, value: p.value }))
       );
     }
     if (bbUpperRef.current && bbLowerRef.current) {
-      const bb = computeBollinger(candles, 20, 2);
+      const bb = computeBollinger(sessionCandles, 20, 2);
       bbUpperRef.current.setData(
         bb.upper.map((p) => ({ time: p.time as Time, value: p.value }))
       );
@@ -1199,7 +1498,7 @@ export const LightweightChartCanvas: React.FC<LightweightChartCanvasProps> = ({
       );
     }
     if (kcUpperRef.current && kcLowerRef.current) {
-      const kc = computeKeltner(candles, 20, 1.5);
+      const kc = computeKeltner(sessionCandles, 20, 1.5);
       kcUpperRef.current.setData(
         kc.upper.map((p) => ({ time: p.time as Time, value: p.value }))
       );
@@ -1208,7 +1507,7 @@ export const LightweightChartCanvas: React.FC<LightweightChartCanvasProps> = ({
       );
     }
     if (dcUpperRef.current && dcLowerRef.current) {
-      const dc = computeDonchian(candles, 20);
+      const dc = computeDonchian(sessionCandles, 20);
       dcUpperRef.current.setData(
         dc.upper.map((p) => ({ time: p.time as Time, value: p.value }))
       );
@@ -1218,19 +1517,19 @@ export const LightweightChartCanvas: React.FC<LightweightChartCanvasProps> = ({
     }
     if (psarRef.current) {
       psarRef.current.setData(
-        computeParabolicSAR(candles).map((p) => ({ time: p.time as Time, value: p.value }))
+        computeParabolicSAR(sessionCandles).map((p) => ({ time: p.time as Time, value: p.value }))
       );
     }
     if (supertrendRef.current) {
       supertrendRef.current.setData(
-        computeSupertrend(candles).map((p) => ({ time: p.time as Time, value: p.value }))
+        computeSupertrend(sessionCandles).map((p) => ({ time: p.time as Time, value: p.value }))
       );
     }
 
     // Script series curves via safe AST evaluator
     let lineCursor = 0;
     for (const sc of enabledScripts) {
-      const evaluated = evaluateFormulaPlots(candles, sc.code);
+      const evaluated = evaluateFormulaPlots(sessionCandles, sc.code);
       const slots = Math.max(1, Math.min(4, sc.code.split('\n').length));
       for (let sIdx = 0; sIdx < slots; sIdx++) {
         const ser = scriptLinesRef.current[lineCursor++];
@@ -1288,10 +1587,10 @@ export const LightweightChartCanvas: React.FC<LightweightChartCanvasProps> = ({
     }
     priceLinesRef.current = [];
 
-    if (chartSettings.showHighLowLines && candles.length > 0) {
+    if (chartSettings.showHighLowLines && sessionCandles.length > 0) {
       let maxH = -Infinity;
       let minL = Infinity;
-      for (const c of candles) {
+      for (const c of sessionCandles) {
         if (c.high > maxH) maxH = c.high;
         if (c.low < minL) minL = c.low;
       }
@@ -1315,12 +1614,12 @@ export const LightweightChartCanvas: React.FC<LightweightChartCanvasProps> = ({
       );
     }
 
-    if (chartSettings.showPrevCloseLine && candles.length > 1) {
-      const lastDay = Math.floor(candles[candles.length - 1].time / 86400);
-      let prevClose = candles[candles.length - 2].close;
-      for (let i = candles.length - 2; i >= 0; i--) {
-        if (Math.floor(candles[i].time / 86400) < lastDay) {
-          prevClose = candles[i].close;
+    if (chartSettings.showPrevCloseLine && sessionCandles.length > 1) {
+      const lastDay = Math.floor(sessionCandles[sessionCandles.length - 1].time / 86400);
+      let prevClose = sessionCandles[sessionCandles.length - 2].close;
+      for (let i = sessionCandles.length - 2; i >= 0; i--) {
+        if (Math.floor(sessionCandles[i].time / 86400) < lastDay) {
+          prevClose = sessionCandles[i].close;
           break;
         }
       }
@@ -1336,8 +1635,8 @@ export const LightweightChartCanvas: React.FC<LightweightChartCanvasProps> = ({
       );
     }
 
-    if (chartSettings.showBidAskLines && candles.length > 0) {
-      const close = candles[candles.length - 1].close;
+    if (chartSettings.showBidAskLines && sessionCandles.length > 0) {
+      const close = sessionCandles[sessionCandles.length - 1].close;
       const spread = Math.max(close * 0.00025, minMove);
       priceLinesRef.current.push(
         mainSeries.createPriceLine({
@@ -1360,7 +1659,7 @@ export const LightweightChartCanvas: React.FC<LightweightChartCanvasProps> = ({
     }
 
     if (indicators.pivots) {
-      const piv = computePivotLevel(candles);
+      const piv = computePivotLevel(sessionCandles);
       if (piv) {
         priceLinesRef.current.push(
           mainSeries.createPriceLine({
@@ -1390,7 +1689,7 @@ export const LightweightChartCanvas: React.FC<LightweightChartCanvasProps> = ({
         );
       }
     }
-  }, [candles, transformedCandles, chartType, chartSettings, indicators, indicatorColors, enabledScripts, replayTrades, symbolId]);
+  }, [sessionCandles, transformedCandles, chartType, chartSettings, indicators, indicatorColors, enabledScripts, replayTrades, symbolId]);
 
   // Synchronize crosshair position from sibling panes
   useEffect(() => {
@@ -1401,14 +1700,14 @@ export const LightweightChartCanvas: React.FC<LightweightChartCanvasProps> = ({
     try {
       if (syncedCrosshairTime === null) {
         chart.clearCrosshairPosition();
-      } else if (candles.length > 0) {
-        let best = candles[0];
-        let minDiff = Math.abs(candles[0].time - syncedCrosshairTime);
-        for (let i = 1; i < candles.length; i++) {
-          const d = Math.abs(candles[i].time - syncedCrosshairTime);
+      } else if (transformedCandles.length > 0) {
+        let best = transformedCandles[0];
+        let minDiff = Math.abs(transformedCandles[0].time - syncedCrosshairTime);
+        for (let i = 1; i < transformedCandles.length; i++) {
+          const d = Math.abs(transformedCandles[i].time - syncedCrosshairTime);
           if (d < minDiff) {
             minDiff = d;
-            best = candles[i];
+            best = transformedCandles[i];
           }
         }
         chart.setCrosshairPosition(best.close, best.time as Time, ser);
@@ -1418,32 +1717,60 @@ export const LightweightChartCanvas: React.FC<LightweightChartCanvasProps> = ({
     } finally {
       isExternalCrosshairRef.current = false;
     }
-  }, [syncedCrosshairTime, candles]);
+  }, [syncedCrosshairTime, transformedCandles]);
 
-  // Fit content on symbol change or Fit click (or pin to left on interval change)
+  // Frame initial/loaded symbol candles cleanly & handle explicit Fit requests
   useEffect(() => {
-    if (candles.length === 0) return;
-    const charts = [
-      mainChartRef.current,
-      rsiChartRef.current,
-      macdChartRef.current,
-      stochChartRef.current,
-      cciChartRef.current,
-      williamsChartRef.current,
-      atrChartRef.current,
-      obvChartRef.current,
-      aoChartRef.current,
-    ];
-    if (chartSettings.pinToLeftOnInterval) {
-      mainChartRef.current?.timeScale().setVisibleLogicalRange({
-        from: 0,
-        to: Math.min(candles.length, 90),
-      });
-    } else {
-      charts.forEach((c) => c?.timeScale().fitContent());
-    }
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [symbolId, fitSignal]);
+    if (transformedCandles.length === 0) return;
+    const key = `${symbolId}:${timeframe}`;
+    const isExplicitFit = fitSignal !== lastFitSeqRef.current;
+    const isNewSeriesLoad = lastFramedKeyRef.current !== key;
+    if (!isExplicitFit && !isNewSeriesLoad) return;
+
+    lastFitSeqRef.current = fitSignal;
+    lastFramedKeyRef.current = key;
+
+    const rafId = window.requestAnimationFrame(() => {
+      const mainChart = mainChartRef.current;
+      if (!mainChart) return;
+      const subCharts = [
+        rsiChartRef.current,
+        macdChartRef.current,
+        stochChartRef.current,
+        cciChartRef.current,
+        williamsChartRef.current,
+        atrChartRef.current,
+        obvChartRef.current,
+        aoChartRef.current,
+      ];
+
+      if (chartSettings.pinToLeftOnInterval) {
+        const range = { from: 0, to: Math.min(transformedCandles.length, 90) };
+        mainChart.timeScale().setVisibleLogicalRange(range);
+        subCharts.forEach((c) => c?.timeScale().setVisibleLogicalRange(range));
+      } else if (isExplicitFit) {
+        mainChart.timeScale().fitContent();
+        subCharts.forEach((c) => c?.timeScale().fitContent());
+      } else {
+        // TradingView default framing: crisp ~120 most recent bars with right margin
+        const len = transformedCandles.length;
+        const range = {
+          from: Math.max(0, len - 120),
+          to: len - 1 + (chartSettings.rightOffsetBars ?? 8),
+        };
+        mainChart.timeScale().setVisibleLogicalRange(range);
+        subCharts.forEach((c) => c?.timeScale().setVisibleLogicalRange(range));
+      }
+    });
+    return () => window.cancelAnimationFrame(rafId);
+  }, [
+    symbolId,
+    timeframe,
+    fitSignal,
+    transformedCandles.length,
+    chartSettings.pinToLeftOnInterval,
+    chartSettings.rightOffsetBars,
+  ]);
 
   // Zoom In / Zoom Out from left toolbar or keyboard (+/-)
   useEffect(() => {
@@ -1452,22 +1779,22 @@ export const LightweightChartCanvas: React.FC<LightweightChartCanvasProps> = ({
     if (!range) return;
     const span = range.to - range.from;
     const factor = zoomRequest.dir === 'in' ? 0.78 : 1.28;
-    const nextSpan = Math.max(8, Math.min(candles.length + 80, span * factor));
+    const nextSpan = Math.max(8, Math.min(transformedCandles.length + 80, span * factor));
     const rightAnchor = range.to;
     mainChartRef.current.timeScale().setVisibleLogicalRange({
       from: rightAnchor - nextSpan,
       to: rightAnchor,
     });
-  }, [zoomRequest, candles.length]);
+  }, [zoomRequest, transformedCandles.length]);
 
   // Keyboard bar panning (ArrowLeft / ArrowRight / Ctrl+Arrow)
   useEffect(() => {
-    if (!panRequest || !mainChartRef.current || candles.length === 0) return;
+    if (!panRequest || !mainChartRef.current || transformedCandles.length === 0) return;
     const range = mainChartRef.current.timeScale().getVisibleLogicalRange();
     if (!range) return;
     const span = range.to - range.from;
     const minFrom = -Math.max(10, span * 0.5);
-    const maxTo = candles.length - 1 + Math.max(16, chartSettings.rightOffsetBars ?? 6);
+    const maxTo = transformedCandles.length - 1 + Math.max(16, chartSettings.rightOffsetBars ?? 6);
     let nextFrom = range.from + panRequest.bars;
     let nextTo = range.to + panRequest.bars;
     if (nextFrom < minFrom) {
@@ -1482,16 +1809,16 @@ export const LightweightChartCanvas: React.FC<LightweightChartCanvasProps> = ({
       from: nextFrom,
       to: nextTo,
     });
-  }, [panRequest, candles.length, chartSettings.rightOffsetBars]);
+  }, [panRequest, transformedCandles.length, chartSettings.rightOffsetBars]);
 
   // Go to Date & Time navigation (Alt+G)
   useEffect(() => {
-    if (!goToTimeRequest || !mainChartRef.current || candles.length === 0) return;
+    if (!goToTimeRequest || !mainChartRef.current || transformedCandles.length === 0) return;
     const targetSec = goToTimeRequest.timeSec;
     let bestIdx = 0;
     let bestDiff = Infinity;
-    for (let i = 0; i < candles.length; i++) {
-      const diff = Math.abs(candles[i].time - targetSec);
+    for (let i = 0; i < transformedCandles.length; i++) {
+      const diff = Math.abs(transformedCandles[i].time - targetSec);
       if (diff < bestDiff) {
         bestDiff = diff;
         bestIdx = i;
@@ -1504,13 +1831,13 @@ export const LightweightChartCanvas: React.FC<LightweightChartCanvasProps> = ({
       from: bestIdx - half,
       to: bestIdx + half,
     });
-  }, [goToTimeRequest, candles]);
+  }, [goToTimeRequest, transformedCandles]);
 
   // Quick Time-Range zoom presets (1D, 5D, 1M, 3M, 6M, YTD, 1Y, 5Y, ALL)
   useEffect(() => {
-    if (!rangeRequest || !mainChartRef.current || candles.length === 0) return;
+    if (!rangeRequest || !mainChartRef.current || transformedCandles.length === 0) return;
     const chart = mainChartRef.current;
-    const lastSec = candles[candles.length - 1].time;
+    const lastSec = transformedCandles[transformedCandles.length - 1].time;
     const id = rangeRequest.rangeId;
     if (id === 'ALL') {
       chart.timeScale().fitContent();
@@ -1530,16 +1857,16 @@ export const LightweightChartCanvas: React.FC<LightweightChartCanvasProps> = ({
     };
     const lookbackSec = secMap[id];
     const targetFromTime = lastSec - lookbackSec;
-    let fromIdx = candles.findIndex((c) => c.time >= targetFromTime);
+    let fromIdx = transformedCandles.findIndex((c) => c.time >= targetFromTime);
     if (fromIdx < 0) fromIdx = 0;
     // Ensure at least 12 bars visible so chart doesn't over-zoom into a single candle
-    const maxFrom = Math.max(0, candles.length - 12);
+    const maxFrom = Math.max(0, transformedCandles.length - 12);
     fromIdx = Math.min(fromIdx, maxFrom);
     chart.timeScale().setVisibleLogicalRange({
       from: fromIdx,
-      to: candles.length - 1 + (chartSettings.rightOffsetBars ?? 6),
+      to: transformedCandles.length - 1 + (chartSettings.rightOffsetBars ?? 6),
     });
-  }, [rangeRequest, candles, chartSettings.rightOffsetBars]);
+  }, [rangeRequest, transformedCandles, chartSettings.rightOffsetBars]);
 
   const visibleSubpanes = [
     indicators.rsi14 && 'rsi14',
@@ -1555,12 +1882,12 @@ export const LightweightChartCanvas: React.FC<LightweightChartCanvasProps> = ({
 
   const createSubChart = (el: HTMLDivElement, showTimeAxis: boolean) =>
     createChart(el, {
-      width: el.clientWidth,
-      height: el.clientHeight,
+      width: Math.max(100, el.clientWidth),
+      height: Math.max(60, el.clientHeight),
       layout: {
         background: layoutBg,
         textColor: themeColors.text,
-        fontFamily: "'JetBrains Mono', monospace",
+        fontFamily: TV_CHART_FONT,
         fontSize: 10,
         attributionLogo: false,
       },
@@ -1597,7 +1924,7 @@ export const LightweightChartCanvas: React.FC<LightweightChartCanvasProps> = ({
 
   // RSI Sub-pane
   useEffect(() => {
-    if (!indicators.rsi14) return;
+    if (indicatorsHidden || !indicators.rsi14) return;
     const el = rsiContainerRef.current;
     if (!el) return;
     const chart = createSubChart(el, lastSubpane === 'rsi14');
@@ -1625,16 +1952,21 @@ export const LightweightChartCanvas: React.FC<LightweightChartCanvasProps> = ({
     rsiSeriesRef.current = line;
     const ro = new ResizeObserver(() => {
       if (rsiContainerRef.current) {
-        chart.applyOptions({
-          width: rsiContainerRef.current.clientWidth,
-          height: rsiContainerRef.current.clientHeight,
-        });
+        const w = rsiContainerRef.current.clientWidth;
+        const h = rsiContainerRef.current.clientHeight;
+        if (w > 0 && h > 0) chart.applyOptions({ width: w, height: h });
       }
     });
     ro.observe(el);
     const syncMain = mainChartRef.current;
     const onRange = (r: { from: number; to: number } | null) => {
-      if (r) chart.timeScale().setVisibleLogicalRange(r);
+      if (r && Number.isFinite(r.from) && Number.isFinite(r.to)) {
+        try {
+          chart.timeScale().setVisibleLogicalRange(r);
+        } catch {
+          // ignore
+        }
+      }
     };
     syncMain?.timeScale().subscribeVisibleLogicalRangeChange(onRange);
     return () => {
@@ -1644,20 +1976,30 @@ export const LightweightChartCanvas: React.FC<LightweightChartCanvasProps> = ({
       rsiChartRef.current = null;
       rsiSeriesRef.current = null;
     };
-  }, [indicators.rsi14, indicatorColors.rsi14, lastSubpane, layoutBg, themeColors, chartSettings.gridMode, chartSettings.scalePosition, timezoneId]);
+  }, [indicatorsHidden, indicators.rsi14, indicatorColors.rsi14, lastSubpane, layoutBg, themeColors, chartSettings.gridMode, chartSettings.scalePosition, timezoneId]);
 
   useEffect(() => {
-    if (!rsiSeriesRef.current || candles.length === 0) return;
+    if (indicatorsHidden || !rsiSeriesRef.current) return;
+    if (sessionCandles.length === 0) {
+      rsiSeriesRef.current.setData([]);
+      return;
+    }
     rsiSeriesRef.current.setData(
-      computeRSI(candles, 14).map((p) => ({ time: p.time as Time, value: p.value }))
+      computeRSI(sessionCandles, 14).map((p) => ({ time: p.time as Time, value: p.value }))
     );
     const range = mainChartRef.current?.timeScale().getVisibleLogicalRange();
-    if (range) rsiChartRef.current?.timeScale().setVisibleLogicalRange(range);
-  }, [candles, indicators.rsi14, indicatorColors.rsi14, lastSubpane, layoutBg, themeColors, chartSettings.gridMode, chartSettings.scalePosition, timezoneId]);
+    if (range && Number.isFinite(range.from) && Number.isFinite(range.to)) {
+      try {
+        rsiChartRef.current?.timeScale().setVisibleLogicalRange(range);
+      } catch {
+        // ignore
+      }
+    }
+  }, [sessionCandles, indicatorsHidden, indicators.rsi14, indicatorColors.rsi14, lastSubpane, layoutBg, themeColors, chartSettings.gridMode, chartSettings.scalePosition, timezoneId]);
 
   // MACD Sub-pane
   useEffect(() => {
-    if (!indicators.macd) return;
+    if (indicatorsHidden || !indicators.macd) return;
     const el = macdContainerRef.current;
     if (!el) return;
     const chart = createSubChart(el, lastSubpane === 'macd');
@@ -1684,16 +2026,21 @@ export const LightweightChartCanvas: React.FC<LightweightChartCanvasProps> = ({
     macdSignalRef.current = sigLine;
     const ro = new ResizeObserver(() => {
       if (macdContainerRef.current) {
-        chart.applyOptions({
-          width: macdContainerRef.current.clientWidth,
-          height: macdContainerRef.current.clientHeight,
-        });
+        const w = macdContainerRef.current.clientWidth;
+        const h = macdContainerRef.current.clientHeight;
+        if (w > 0 && h > 0) chart.applyOptions({ width: w, height: h });
       }
     });
     ro.observe(el);
     const syncMain = mainChartRef.current;
     const onRange = (r: { from: number; to: number } | null) => {
-      if (r) chart.timeScale().setVisibleLogicalRange(r);
+      if (r && Number.isFinite(r.from) && Number.isFinite(r.to)) {
+        try {
+          chart.timeScale().setVisibleLogicalRange(r);
+        } catch {
+          // ignore
+        }
+      }
     };
     syncMain?.timeScale().subscribeVisibleLogicalRangeChange(onRange);
     return () => {
@@ -1705,12 +2052,18 @@ export const LightweightChartCanvas: React.FC<LightweightChartCanvasProps> = ({
       macdLineRef.current = null;
       macdSignalRef.current = null;
     };
-  }, [indicators.macd, indicatorColors.macdLine, indicatorColors.macdSignal, lastSubpane, layoutBg, themeColors, chartSettings.gridMode, chartSettings.scalePosition, timezoneId]);
+  }, [indicatorsHidden, indicators.macd, indicatorColors.macdLine, indicatorColors.macdSignal, lastSubpane, layoutBg, themeColors, chartSettings.gridMode, chartSettings.scalePosition, timezoneId]);
 
   useEffect(() => {
-    if (!macdLineRef.current || !macdSignalRef.current || !macdHistRef.current || candles.length === 0)
+    if (indicatorsHidden || !macdLineRef.current || !macdSignalRef.current || !macdHistRef.current)
       return;
-    const macd = computeMACD(candles, 12, 26, 9);
+    if (sessionCandles.length === 0) {
+      macdLineRef.current.setData([]);
+      macdSignalRef.current.setData([]);
+      macdHistRef.current.setData([]);
+      return;
+    }
+    const macd = computeMACD(sessionCandles, 12, 26, 9);
     macdLineRef.current.setData(macd.map((m) => ({ time: m.time as Time, value: m.macd })));
     macdSignalRef.current.setData(macd.map((m) => ({ time: m.time as Time, value: m.signal })));
     macdHistRef.current.setData(
@@ -1724,12 +2077,18 @@ export const LightweightChartCanvas: React.FC<LightweightChartCanvasProps> = ({
       }))
     );
     const range = mainChartRef.current?.timeScale().getVisibleLogicalRange();
-    if (range) macdChartRef.current?.timeScale().setVisibleLogicalRange(range);
-  }, [candles, indicators.macd, indicatorColors.macdLine, indicatorColors.macdSignal, lastSubpane, chartSettings.upColor, chartSettings.downColor, layoutBg, themeColors, chartSettings.gridMode, chartSettings.scalePosition, timezoneId]);
+    if (range && Number.isFinite(range.from) && Number.isFinite(range.to)) {
+      try {
+        macdChartRef.current?.timeScale().setVisibleLogicalRange(range);
+      } catch {
+        // ignore
+      }
+    }
+  }, [sessionCandles, indicatorsHidden, indicators.macd, indicatorColors.macdLine, indicatorColors.macdSignal, lastSubpane, chartSettings.upColor, chartSettings.downColor, layoutBg, themeColors, chartSettings.gridMode, chartSettings.scalePosition, timezoneId]);
 
   // Stochastic Sub-pane
   useEffect(() => {
-    if (!indicators.stochastic) return;
+    if (indicatorsHidden || !indicators.stochastic) return;
     const el = stochContainerRef.current;
     if (!el) return;
     const chart = createSubChart(el, lastSubpane === 'stochastic');
@@ -1764,16 +2123,21 @@ export const LightweightChartCanvas: React.FC<LightweightChartCanvasProps> = ({
     stochDRef.current = dLine;
     const ro = new ResizeObserver(() => {
       if (stochContainerRef.current) {
-        chart.applyOptions({
-          width: stochContainerRef.current.clientWidth,
-          height: stochContainerRef.current.clientHeight,
-        });
+        const w = stochContainerRef.current.clientWidth;
+        const h = stochContainerRef.current.clientHeight;
+        if (w > 0 && h > 0) chart.applyOptions({ width: w, height: h });
       }
     });
     ro.observe(el);
     const syncMain = mainChartRef.current;
     const onRange = (r: { from: number; to: number } | null) => {
-      if (r) chart.timeScale().setVisibleLogicalRange(r);
+      if (r && Number.isFinite(r.from) && Number.isFinite(r.to)) {
+        try {
+          chart.timeScale().setVisibleLogicalRange(r);
+        } catch {
+          // ignore
+        }
+      }
     };
     syncMain?.timeScale().subscribeVisibleLogicalRangeChange(onRange);
     return () => {
@@ -1784,20 +2148,31 @@ export const LightweightChartCanvas: React.FC<LightweightChartCanvasProps> = ({
       stochKRef.current = null;
       stochDRef.current = null;
     };
-  }, [indicators.stochastic, indicatorColors.stochK, indicatorColors.stochD, lastSubpane, layoutBg, themeColors, chartSettings.gridMode, chartSettings.scalePosition, timezoneId]);
+  }, [indicatorsHidden, indicators.stochastic, indicatorColors.stochK, indicatorColors.stochD, lastSubpane, layoutBg, themeColors, chartSettings.gridMode, chartSettings.scalePosition, timezoneId]);
 
   useEffect(() => {
-    if (!stochKRef.current || !stochDRef.current || candles.length === 0) return;
-    const stoch = computeStochastic(candles, 14, 3);
+    if (indicatorsHidden || !stochKRef.current || !stochDRef.current) return;
+    if (sessionCandles.length === 0) {
+      stochKRef.current.setData([]);
+      stochDRef.current.setData([]);
+      return;
+    }
+    const stoch = computeStochastic(sessionCandles, 14, 3);
     stochKRef.current.setData(stoch.map((p) => ({ time: p.time as Time, value: p.k })));
     stochDRef.current.setData(stoch.map((p) => ({ time: p.time as Time, value: p.d })));
     const range = mainChartRef.current?.timeScale().getVisibleLogicalRange();
-    if (range) stochChartRef.current?.timeScale().setVisibleLogicalRange(range);
-  }, [candles, indicators.stochastic, indicatorColors.stochK, indicatorColors.stochD, lastSubpane, layoutBg, themeColors, chartSettings.gridMode, chartSettings.scalePosition, timezoneId]);
+    if (range && Number.isFinite(range.from) && Number.isFinite(range.to)) {
+      try {
+        stochChartRef.current?.timeScale().setVisibleLogicalRange(range);
+      } catch {
+        // ignore
+      }
+    }
+  }, [sessionCandles, indicatorsHidden, indicators.stochastic, indicatorColors.stochK, indicatorColors.stochD, lastSubpane, layoutBg, themeColors, chartSettings.gridMode, chartSettings.scalePosition, timezoneId]);
 
   // CCI Sub-pane
   useEffect(() => {
-    if (!indicators.cci20) return;
+    if (indicatorsHidden || !indicators.cci20) return;
     const el = cciContainerRef.current;
     if (!el) return;
     const chart = createSubChart(el, lastSubpane === 'cci20');
@@ -1825,16 +2200,21 @@ export const LightweightChartCanvas: React.FC<LightweightChartCanvasProps> = ({
     cciSeriesRef.current = line;
     const ro = new ResizeObserver(() => {
       if (cciContainerRef.current) {
-        chart.applyOptions({
-          width: cciContainerRef.current.clientWidth,
-          height: cciContainerRef.current.clientHeight,
-        });
+        const w = cciContainerRef.current.clientWidth;
+        const h = cciContainerRef.current.clientHeight;
+        if (w > 0 && h > 0) chart.applyOptions({ width: w, height: h });
       }
     });
     ro.observe(el);
     const syncMain = mainChartRef.current;
     const onRange = (r: { from: number; to: number } | null) => {
-      if (r) chart.timeScale().setVisibleLogicalRange(r);
+      if (r && Number.isFinite(r.from) && Number.isFinite(r.to)) {
+        try {
+          chart.timeScale().setVisibleLogicalRange(r);
+        } catch {
+          // ignore
+        }
+      }
     };
     syncMain?.timeScale().subscribeVisibleLogicalRangeChange(onRange);
     return () => {
@@ -1844,20 +2224,30 @@ export const LightweightChartCanvas: React.FC<LightweightChartCanvasProps> = ({
       cciChartRef.current = null;
       cciSeriesRef.current = null;
     };
-  }, [indicators.cci20, indicatorColors.cci20, lastSubpane, layoutBg, themeColors, chartSettings.gridMode, chartSettings.scalePosition, timezoneId]);
+  }, [indicatorsHidden, indicators.cci20, indicatorColors.cci20, lastSubpane, layoutBg, themeColors, chartSettings.gridMode, chartSettings.scalePosition, timezoneId]);
 
   useEffect(() => {
-    if (!cciSeriesRef.current || candles.length === 0) return;
+    if (indicatorsHidden || !cciSeriesRef.current) return;
+    if (sessionCandles.length === 0) {
+      cciSeriesRef.current.setData([]);
+      return;
+    }
     cciSeriesRef.current.setData(
-      computeCCI(candles, 20).map((p) => ({ time: p.time as Time, value: p.value }))
+      computeCCI(sessionCandles, 20).map((p) => ({ time: p.time as Time, value: p.value }))
     );
     const range = mainChartRef.current?.timeScale().getVisibleLogicalRange();
-    if (range) cciChartRef.current?.timeScale().setVisibleLogicalRange(range);
-  }, [candles, indicators.cci20, indicatorColors.cci20, lastSubpane, layoutBg, themeColors, chartSettings.gridMode, chartSettings.scalePosition, timezoneId]);
+    if (range && Number.isFinite(range.from) && Number.isFinite(range.to)) {
+      try {
+        cciChartRef.current?.timeScale().setVisibleLogicalRange(range);
+      } catch {
+        // ignore
+      }
+    }
+  }, [sessionCandles, indicatorsHidden, indicators.cci20, indicatorColors.cci20, lastSubpane, layoutBg, themeColors, chartSettings.gridMode, chartSettings.scalePosition, timezoneId]);
 
   // Williams %R Sub-pane
   useEffect(() => {
-    if (!indicators.williamsR) return;
+    if (indicatorsHidden || !indicators.williamsR) return;
     const el = williamsContainerRef.current;
     if (!el) return;
     const chart = createSubChart(el, lastSubpane === 'williamsR');
@@ -1871,16 +2261,21 @@ export const LightweightChartCanvas: React.FC<LightweightChartCanvasProps> = ({
     williamsSeriesRef.current = line;
     const ro = new ResizeObserver(() => {
       if (williamsContainerRef.current) {
-        chart.applyOptions({
-          width: williamsContainerRef.current.clientWidth,
-          height: williamsContainerRef.current.clientHeight,
-        });
+        const w = williamsContainerRef.current.clientWidth;
+        const h = williamsContainerRef.current.clientHeight;
+        if (w > 0 && h > 0) chart.applyOptions({ width: w, height: h });
       }
     });
     ro.observe(el);
     const syncMain = mainChartRef.current;
     const onRange = (r: { from: number; to: number } | null) => {
-      if (r) chart.timeScale().setVisibleLogicalRange(r);
+      if (r && Number.isFinite(r.from) && Number.isFinite(r.to)) {
+        try {
+          chart.timeScale().setVisibleLogicalRange(r);
+        } catch {
+          // ignore
+        }
+      }
     };
     syncMain?.timeScale().subscribeVisibleLogicalRangeChange(onRange);
     return () => {
@@ -1890,20 +2285,30 @@ export const LightweightChartCanvas: React.FC<LightweightChartCanvasProps> = ({
       williamsChartRef.current = null;
       williamsSeriesRef.current = null;
     };
-  }, [indicators.williamsR, indicatorColors.williamsR, lastSubpane, layoutBg, themeColors, chartSettings.gridMode, chartSettings.scalePosition, timezoneId]);
+  }, [indicatorsHidden, indicators.williamsR, indicatorColors.williamsR, lastSubpane, layoutBg, themeColors, chartSettings.gridMode, chartSettings.scalePosition, timezoneId]);
 
   useEffect(() => {
-    if (!williamsSeriesRef.current || candles.length === 0) return;
+    if (indicatorsHidden || !williamsSeriesRef.current) return;
+    if (sessionCandles.length === 0) {
+      williamsSeriesRef.current.setData([]);
+      return;
+    }
     williamsSeriesRef.current.setData(
-      computeWilliamsR(candles, 14).map((p) => ({ time: p.time as Time, value: p.value }))
+      computeWilliamsR(sessionCandles, 14).map((p) => ({ time: p.time as Time, value: p.value }))
     );
     const range = mainChartRef.current?.timeScale().getVisibleLogicalRange();
-    if (range) williamsChartRef.current?.timeScale().setVisibleLogicalRange(range);
-  }, [candles, indicators.williamsR, indicatorColors.williamsR, lastSubpane, layoutBg, themeColors, chartSettings.gridMode, chartSettings.scalePosition, timezoneId]);
+    if (range && Number.isFinite(range.from) && Number.isFinite(range.to)) {
+      try {
+        williamsChartRef.current?.timeScale().setVisibleLogicalRange(range);
+      } catch {
+        // ignore
+      }
+    }
+  }, [sessionCandles, indicatorsHidden, indicators.williamsR, indicatorColors.williamsR, lastSubpane, layoutBg, themeColors, chartSettings.gridMode, chartSettings.scalePosition, timezoneId]);
 
   // ATR Sub-pane
   useEffect(() => {
-    if (!indicators.atr14) return;
+    if (indicatorsHidden || !indicators.atr14) return;
     const el = atrContainerRef.current;
     if (!el) return;
     const chart = createSubChart(el, lastSubpane === 'atr14');
@@ -1916,16 +2321,21 @@ export const LightweightChartCanvas: React.FC<LightweightChartCanvasProps> = ({
     atrSeriesRef.current = line;
     const ro = new ResizeObserver(() => {
       if (atrContainerRef.current) {
-        chart.applyOptions({
-          width: atrContainerRef.current.clientWidth,
-          height: atrContainerRef.current.clientHeight,
-        });
+        const w = atrContainerRef.current.clientWidth;
+        const h = atrContainerRef.current.clientHeight;
+        if (w > 0 && h > 0) chart.applyOptions({ width: w, height: h });
       }
     });
     ro.observe(el);
     const syncMain = mainChartRef.current;
     const onRange = (r: { from: number; to: number } | null) => {
-      if (r) chart.timeScale().setVisibleLogicalRange(r);
+      if (r && Number.isFinite(r.from) && Number.isFinite(r.to)) {
+        try {
+          chart.timeScale().setVisibleLogicalRange(r);
+        } catch {
+          // ignore
+        }
+      }
     };
     syncMain?.timeScale().subscribeVisibleLogicalRangeChange(onRange);
     return () => {
@@ -1935,25 +2345,35 @@ export const LightweightChartCanvas: React.FC<LightweightChartCanvasProps> = ({
       atrChartRef.current = null;
       atrSeriesRef.current = null;
     };
-  }, [indicators.atr14, indicatorColors.atr14, lastSubpane, layoutBg, themeColors, chartSettings.gridMode, chartSettings.scalePosition, timezoneId]);
+  }, [indicatorsHidden, indicators.atr14, indicatorColors.atr14, lastSubpane, layoutBg, themeColors, chartSettings.gridMode, chartSettings.scalePosition, timezoneId]);
 
   useEffect(() => {
-    if (!atrSeriesRef.current || candles.length === 0) return;
-    const lastPrice = candles[candles.length - 1].close;
+    if (indicatorsHidden || !atrSeriesRef.current) return;
+    if (sessionCandles.length === 0) {
+      atrSeriesRef.current.setData([]);
+      return;
+    }
+    const lastPrice = sessionCandles[sessionCandles.length - 1].close;
     const prec = precisionFor(lastPrice);
     atrSeriesRef.current.applyOptions({
       priceFormat: { type: 'price', precision: prec, minMove: Math.pow(10, -prec) },
     });
     atrSeriesRef.current.setData(
-      computeATR(candles, 14).map((p) => ({ time: p.time as Time, value: p.value }))
+      computeATR(sessionCandles, 14).map((p) => ({ time: p.time as Time, value: p.value }))
     );
     const range = mainChartRef.current?.timeScale().getVisibleLogicalRange();
-    if (range) atrChartRef.current?.timeScale().setVisibleLogicalRange(range);
-  }, [candles, indicators.atr14, indicatorColors.atr14, lastSubpane, layoutBg, themeColors, chartSettings.gridMode, chartSettings.scalePosition, timezoneId]);
+    if (range && Number.isFinite(range.from) && Number.isFinite(range.to)) {
+      try {
+        atrChartRef.current?.timeScale().setVisibleLogicalRange(range);
+      } catch {
+        // ignore
+      }
+    }
+  }, [sessionCandles, indicatorsHidden, indicators.atr14, indicatorColors.atr14, lastSubpane, layoutBg, themeColors, chartSettings.gridMode, chartSettings.scalePosition, timezoneId]);
 
   // OBV Sub-pane
   useEffect(() => {
-    if (!indicators.obv) return;
+    if (indicatorsHidden || !indicators.obv) return;
     const el = obvContainerRef.current;
     if (!el) return;
     const chart = createSubChart(el, lastSubpane === 'obv');
@@ -1967,16 +2387,21 @@ export const LightweightChartCanvas: React.FC<LightweightChartCanvasProps> = ({
     obvSeriesRef.current = line;
     const ro = new ResizeObserver(() => {
       if (obvContainerRef.current) {
-        chart.applyOptions({
-          width: obvContainerRef.current.clientWidth,
-          height: obvContainerRef.current.clientHeight,
-        });
+        const w = obvContainerRef.current.clientWidth;
+        const h = obvContainerRef.current.clientHeight;
+        if (w > 0 && h > 0) chart.applyOptions({ width: w, height: h });
       }
     });
     ro.observe(el);
     const syncMain = mainChartRef.current;
     const onRange = (r: { from: number; to: number } | null) => {
-      if (r) chart.timeScale().setVisibleLogicalRange(r);
+      if (r && Number.isFinite(r.from) && Number.isFinite(r.to)) {
+        try {
+          chart.timeScale().setVisibleLogicalRange(r);
+        } catch {
+          // ignore
+        }
+      }
     };
     syncMain?.timeScale().subscribeVisibleLogicalRangeChange(onRange);
     return () => {
@@ -1986,20 +2411,30 @@ export const LightweightChartCanvas: React.FC<LightweightChartCanvasProps> = ({
       obvChartRef.current = null;
       obvSeriesRef.current = null;
     };
-  }, [indicators.obv, indicatorColors.obv, lastSubpane, layoutBg, themeColors, chartSettings.gridMode, chartSettings.scalePosition, timezoneId]);
+  }, [indicatorsHidden, indicators.obv, indicatorColors.obv, lastSubpane, layoutBg, themeColors, chartSettings.gridMode, chartSettings.scalePosition, timezoneId]);
 
   useEffect(() => {
-    if (!obvSeriesRef.current || candles.length === 0) return;
+    if (indicatorsHidden || !obvSeriesRef.current) return;
+    if (sessionCandles.length === 0) {
+      obvSeriesRef.current.setData([]);
+      return;
+    }
     obvSeriesRef.current.setData(
-      computeOBV(candles).map((p) => ({ time: p.time as Time, value: p.value }))
+      computeOBV(sessionCandles).map((p) => ({ time: p.time as Time, value: p.value }))
     );
     const range = mainChartRef.current?.timeScale().getVisibleLogicalRange();
-    if (range) obvChartRef.current?.timeScale().setVisibleLogicalRange(range);
-  }, [candles, indicators.obv, indicatorColors.obv, lastSubpane, layoutBg, themeColors, chartSettings.gridMode, chartSettings.scalePosition, timezoneId]);
+    if (range && Number.isFinite(range.from) && Number.isFinite(range.to)) {
+      try {
+        obvChartRef.current?.timeScale().setVisibleLogicalRange(range);
+      } catch {
+        // ignore
+      }
+    }
+  }, [sessionCandles, indicatorsHidden, indicators.obv, indicatorColors.obv, lastSubpane, layoutBg, themeColors, chartSettings.gridMode, chartSettings.scalePosition, timezoneId]);
 
   // Awesome Oscillator Sub-pane
   useEffect(() => {
-    if (!indicators.ao) return;
+    if (indicatorsHidden || !indicators.ao) return;
     const el = aoContainerRef.current;
     if (!el) return;
     const chart = createSubChart(el, lastSubpane === 'ao');
@@ -2012,16 +2447,21 @@ export const LightweightChartCanvas: React.FC<LightweightChartCanvasProps> = ({
     aoSeriesRef.current = hist;
     const ro = new ResizeObserver(() => {
       if (aoContainerRef.current) {
-        chart.applyOptions({
-          width: aoContainerRef.current.clientWidth,
-          height: aoContainerRef.current.clientHeight,
-        });
+        const w = aoContainerRef.current.clientWidth;
+        const h = aoContainerRef.current.clientHeight;
+        if (w > 0 && h > 0) chart.applyOptions({ width: w, height: h });
       }
     });
     ro.observe(el);
     const syncMain = mainChartRef.current;
     const onRange = (r: { from: number; to: number } | null) => {
-      if (r) chart.timeScale().setVisibleLogicalRange(r);
+      if (r && Number.isFinite(r.from) && Number.isFinite(r.to)) {
+        try {
+          chart.timeScale().setVisibleLogicalRange(r);
+        } catch {
+          // ignore
+        }
+      }
     };
     syncMain?.timeScale().subscribeVisibleLogicalRangeChange(onRange);
     return () => {
@@ -2031,11 +2471,15 @@ export const LightweightChartCanvas: React.FC<LightweightChartCanvasProps> = ({
       aoChartRef.current = null;
       aoSeriesRef.current = null;
     };
-  }, [indicators.ao, indicatorColors.ao, lastSubpane, layoutBg, themeColors, chartSettings.gridMode, chartSettings.scalePosition, timezoneId]);
+  }, [indicatorsHidden, indicators.ao, indicatorColors.ao, lastSubpane, layoutBg, themeColors, chartSettings.gridMode, chartSettings.scalePosition, timezoneId]);
 
   useEffect(() => {
-    if (!aoSeriesRef.current || candles.length === 0) return;
-    const pts = computeAwesomeOscillator(candles);
+    if (indicatorsHidden || !aoSeriesRef.current) return;
+    if (sessionCandles.length === 0) {
+      aoSeriesRef.current.setData([]);
+      return;
+    }
+    const pts = computeAwesomeOscillator(sessionCandles);
     aoSeriesRef.current.setData(
       pts.map((p, idx) => ({
         time: p.time as Time,
@@ -2047,8 +2491,14 @@ export const LightweightChartCanvas: React.FC<LightweightChartCanvasProps> = ({
       }))
     );
     const range = mainChartRef.current?.timeScale().getVisibleLogicalRange();
-    if (range) aoChartRef.current?.timeScale().setVisibleLogicalRange(range);
-  }, [candles, indicators.ao, indicatorColors.ao, lastSubpane, chartSettings.upColor, chartSettings.downColor, layoutBg, themeColors, chartSettings.gridMode, chartSettings.scalePosition, timezoneId]);
+    if (range && Number.isFinite(range.from) && Number.isFinite(range.to)) {
+      try {
+        aoChartRef.current?.timeScale().setVisibleLogicalRange(range);
+      } catch {
+        // ignore
+      }
+    }
+  }, [sessionCandles, indicatorsHidden, indicators.ao, indicatorColors.ao, lastSubpane, chartSettings.upColor, chartSettings.downColor, layoutBg, themeColors, chartSettings.gridMode, chartSettings.scalePosition, timezoneId]);
 
   return (
     <div className="flex-1 min-h-0 flex flex-col relative">
@@ -2064,13 +2514,13 @@ export const LightweightChartCanvas: React.FC<LightweightChartCanvasProps> = ({
           const price =
             rawPrice !== null && Number.isFinite(Number(rawPrice))
               ? Number(rawPrice)
-              : candles[candles.length - 1]?.close ?? 0;
+              : transformedCandles[transformedCandles.length - 1]?.close ?? 0;
           const logical = mainChartRef.current?.timeScale().coordinateToLogical(x);
-          const idx = logical !== null && logical !== undefined ? Math.round(Number(logical)) : candles.length - 1;
+          const idx = logical !== null && logical !== undefined ? Math.round(Number(logical)) : transformedCandles.length - 1;
           const time =
-            idx >= 0 && idx < candles.length
-              ? candles[idx].time
-              : candles[candles.length - 1]?.time ?? Math.floor(Date.now() / 1000);
+            idx >= 0 && idx < transformedCandles.length
+              ? transformedCandles[idx].time
+              : transformedCandles[transformedCandles.length - 1]?.time ?? Math.floor(Date.now() / 1000);
           onChartContextMenu({ x: e.clientX, y: e.clientY, price, time });
         }}
       >

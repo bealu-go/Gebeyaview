@@ -4,6 +4,7 @@ import {
   ArrowUp,
   Copy,
   Lock,
+  PlusCircle,
   Settings,
   Trash2,
   Unlock,
@@ -16,6 +17,7 @@ interface DrawingContextMenuProps {
   drawing: ChartDrawing;
   onClose: () => void;
   onOpenSettings: () => void;
+  onCreateOrder?: () => void;
   onToggleLock: () => void;
   onBringFront: () => void;
   onSendBack: () => void;
@@ -29,6 +31,7 @@ export const DrawingContextMenu: React.FC<DrawingContextMenuProps> = ({
   drawing,
   onClose,
   onOpenSettings,
+  onCreateOrder,
   onToggleLock,
   onBringFront,
   onSendBack,
@@ -48,8 +51,9 @@ export const DrawingContextMenu: React.FC<DrawingContextMenuProps> = ({
     };
   }, [onClose]);
 
-  const left = Math.max(8, Math.min(window.innerWidth - 220, x));
-  const top = Math.max(8, Math.min(window.innerHeight - 270, y));
+  const isPosition = drawing.type === 'long' || drawing.type === 'short';
+  const left = Math.max(8, Math.min(window.innerWidth - 224, x));
+  const top = Math.max(8, Math.min(window.innerHeight - (isPosition ? 305 : 270), y));
 
   const itemCls =
     'w-full px-3 py-1.5 flex items-center justify-between gap-3 text-[13px] text-left text-[var(--text-primary)] hover:bg-[var(--bg-hover)] cursor-pointer transition-colors';
@@ -59,8 +63,26 @@ export const DrawingContextMenu: React.FC<DrawingContextMenuProps> = ({
       style={{ left, top }}
       onPointerDown={(e) => e.stopPropagation()}
       onContextMenu={(e) => e.preventDefault()}
-      className="gebeya-drawing-ui fixed z-[85] w-52 rounded-[var(--radius-md)] glass-menu py-1.5 select-none"
+      className="gebeya-drawing-ui fixed z-[85] w-56 rounded-[var(--radius-md)] glass-menu py-1.5 select-none"
     >
+      {isPosition && onCreateOrder && (
+        <>
+          <button
+            type="button"
+            onClick={() => {
+              onCreateOrder();
+              onClose();
+            }}
+            className="w-full px-3 py-1.5 flex items-center justify-between gap-3 text-[13px] font-medium text-left text-[var(--color-accent)] hover:bg-[var(--bg-hover)] cursor-pointer transition-colors"
+          >
+            <span className="flex items-center gap-2.5">
+              <PlusCircle className="w-3.5 h-3.5" />
+              <span>Create Limit Order...</span>
+            </span>
+          </button>
+          <div className="my-1 border-t border-[var(--border-subtle)]" />
+        </>
+      )}
       <button
         type="button"
         onClick={() => {

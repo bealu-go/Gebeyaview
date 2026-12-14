@@ -95,6 +95,7 @@
   -webkit-backdrop-filter: blur(22px) saturate(180%);
   border: 1px solid var(--border-default);
   box-shadow: var(--shadow-popover);
+  animation: tvPopoverIn 150ms cubic-bezier(0.16, 1, 0.3, 1) both;
 }
 
 .glass-bar {
@@ -109,12 +110,14 @@
   -webkit-backdrop-filter: blur(28px) saturate(180%);
   border: 1px solid var(--border-default);
   box-shadow: var(--shadow-modal);
+  animation: tvModalIn 180ms cubic-bezier(0.16, 1, 0.3, 1) both;
 }
 
 .glass-backdrop {
   background: rgba(6, 9, 15, 0.54);
   backdrop-filter: blur(5px);
   -webkit-backdrop-filter: blur(5px);
+  animation: tvBackdropIn 140ms ease-out both;
 }
 
 .tabular-nums {
@@ -123,9 +126,135 @@
 }
 
 .font-mono-num {
-  font-family: var(--font-mono);
+  font-family: var(--font-sans);
   font-variant-numeric: tabular-nums;
   font-feature-settings: "tnum" 1;
+  font-kerning: none;
+}
+
+/* TradingView GPU-Composited UI Micro-Animations */
+@keyframes tvPopoverIn {
+  from {
+    opacity: 0;
+    transform: translateY(-4px) scale(0.975);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0) scale(1);
+  }
+}
+
+@keyframes tvModalIn {
+  from {
+    opacity: 0;
+    transform: translateY(6px) scale(0.97);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0) scale(1);
+  }
+}
+
+@keyframes tvBackdropIn {
+  from {
+    opacity: 0;
+  }
+  to {
+    opacity: 1;
+  }
+}
+
+@keyframes tvDrawerRightIn {
+  from {
+    opacity: 0.7;
+    transform: translateX(16px);
+  }
+  to {
+    opacity: 1;
+    transform: translateX(0);
+  }
+}
+
+@keyframes tvDrawerBottomIn {
+  from {
+    opacity: 0.7;
+    transform: translateY(14px);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+
+@keyframes tvToastIn {
+  from {
+    opacity: 0;
+    transform: translateY(10px) scale(0.97);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0) scale(1);
+  }
+}
+
+@keyframes tvTickUpFlash {
+  0% {
+    color: var(--color-bull);
+    background-color: rgba(8, 153, 129, 0.2);
+  }
+  100% {
+    background-color: transparent;
+  }
+}
+
+@keyframes tvTickDownFlash {
+  0% {
+    color: var(--color-bear);
+    background-color: rgba(242, 54, 69, 0.2);
+  }
+  100% {
+    background-color: transparent;
+  }
+}
+
+.tv-animate-popover {
+  animation: tvPopoverIn 150ms cubic-bezier(0.16, 1, 0.3, 1) both;
+  transform-origin: top center;
+  will-change: transform, opacity;
+}
+
+.tv-animate-modal {
+  animation: tvModalIn 180ms cubic-bezier(0.16, 1, 0.3, 1) both;
+  will-change: transform, opacity;
+}
+
+.tv-animate-backdrop {
+  animation: tvBackdropIn 140ms ease-out both;
+}
+
+.tv-animate-drawer-right {
+  animation: tvDrawerRightIn 180ms cubic-bezier(0.16, 1, 0.3, 1) both;
+  will-change: transform, opacity;
+}
+
+.tv-animate-drawer-bottom {
+  animation: tvDrawerBottomIn 180ms cubic-bezier(0.16, 1, 0.3, 1) both;
+  will-change: transform, opacity;
+}
+
+.tv-animate-toast {
+  animation: tvToastIn 180ms cubic-bezier(0.16, 1, 0.3, 1) both;
+  will-change: transform, opacity;
+}
+
+.tv-tick-up {
+  animation: tvTickUpFlash 550ms ease-out;
+  border-radius: 3px;
+}
+
+.tv-tick-down {
+  animation: tvTickDownFlash 550ms ease-out;
+  border-radius: 3px;
 }
 
 /* Restrained terminal scrollbars */

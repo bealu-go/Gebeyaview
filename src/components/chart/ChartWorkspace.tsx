@@ -1,4 +1,4 @@
-import React, { useEffect, useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
   ArrowLeftRight,
   BellPlus,
@@ -93,12 +93,22 @@ interface ChartWorkspaceProps {
   onOpenObjectTree?: () => void;
   onOpenSettings?: (tab?: 'symbol' | 'indicators' | 'asian' | 'trading') => void;
   onNotify?: (message: string) => void;
+  onLoadEarlierHistory?: () => void;
   replayActive?: boolean;
 }
 
-function formatCountdown(timeframeSeconds: number): string {
+function formatCountdown(timeframeSeconds: number, latestCandleTimeSec?: number): string {
   const nowSec = Math.floor(Date.now() / 1000);
-  const rem = timeframeSeconds - (nowSec % timeframeSeconds);
+  const rem =
+    latestCandleTimeSec !== undefined && latestCandleTimeSec > 0
+      ? Math.max(
+          0,
+          latestCandleTimeSec +
+            timeframeSeconds *
+              (Math.floor(Math.max(0, nowSec - latestCandleTimeSec) / timeframeSeconds) + 1) -
+            nowSec
+        )
+      : timeframeSeconds - (nowSec % timeframeSeconds);
   const hrs = Math.floor(rem / 3600);
   const mins = Math.floor((rem % 3600) / 60);
   const secs = rem % 60;
@@ -138,6 +148,7 @@ export const ChartWorkspace: React.FC<ChartWorkspaceProps> = ({
   onOpenObjectTree,
   onOpenSettings,
   onNotify,
+  onLoadEarlierHistory,
   replayActive = false,
 }) => {
   const {
@@ -204,6 +215,16 @@ export const ChartWorkspace: React.FC<ChartWorkspaceProps> = ({
   const [tzMenuOpen, setTzMenuOpen] = useState(false);
   const [mobileIndExpanded, setMobileIndExpanded] = useState(false);
   const [economicEvents, setEconomicEvents] = useState<ForexFactoryEvent[]>([]);
+  const [oneClickQty, setOneClickQty] = useState('1');
+  const qtySymbolRef = useRef<string>('');
+
+  useEffect(() => {
+    const px = quote?.price ?? (candles.length > 0 ? candles[candles.length - 1].close : 0);
+    if (qtySymbolRef.current !== instrument.id && px > 0) {
+      qtySymbolRef.current = instrument.id;
+      setOneClickQty(px > 10000 ? '0.05' : px > 1000 ? '0.25' : '1');
+    }
+  }, [instrument.id, quote?.price, candles]);
 
   const effectiveTimeframe = paneTimeframe ?? timeframe;
   const tfStep = TIMEFRAMES.find((t) => t.id === effectiveTimeframe)?.seconds ?? 900;
@@ -220,18 +241,20 @@ export const ChartWorkspace: React.FC<ChartWorkspaceProps> = ({
     };
   }, []);
 
+  const latestCandleTime = candles.length > 0 ? candles[candles.length - 1].time : undefined;
+
   useEffect(() => {
     const id = window.setInterval(() => {
       setNowSec(Math.floor(Date.now() / 1000));
       if (chartSettings.showCountdown) {
-        setCountdown(formatCountdown(tfStep));
+        setCountdown(formatCountdown(tfStep, latestCandleTime));
       }
     }, 1000);
     if (chartSettings.showCountdown) {
-      setCountdown(formatCountdown(tfStep));
+      setCountdown(formatCountdown(tfStep, latestCandleTime));
     }
     return () => window.clearInterval(id);
-  }, [tfStep, chartSettings.showCountdown]);
+  }, [tfStep, chartSettings.showCountdown, latestCandleTime]);
 
   const latestCandle = candles.length > 0 ? candles[candles.length - 1] : null;
   const prevLatest = candles.length > 1 ? candles[candles.length - 2] : null;
@@ -367,20 +390,25 @@ export const ChartWorkspace: React.FC<ChartWorkspaceProps> = ({
   const handlePaperOrder = (side: 'long' | 'short', customPrice?: number, size = 1) => {
     const price = customPrice ?? displayPrice;
     if (!price) return;
+    const cleanSize = Number.isFinite(size) && size > 0 ? size : 1;
     const offset = price * 0.008;
-    addPosition({
+    const res = addPosition({
       id: `pos-${Date.now()}`,
       symbolId: instrument.id,
       side,
-      size,
+      size: cleanSize,
       entryPrice: price,
       tpPrice: side === 'long' ? price + offset : price - offset,
       slPrice: side === 'long' ? price - offset * 0.5 : price + offset * 0.5,
       openedAt: Date.now(),
     });
+    if (!res.ok) {
+      onNotify?.(res.error ?? 'Insufficient buying power.');
+      return;
+    }
     if (chartSettings.executionSounds) playTerminalBeep('trade');
     onNotify?.(
-      `${side === 'long' ? 'Buy' : 'Sell'} ${size} ${instrument.symbol} @ ${fmtVal(price)}`
+      `${side === 'long' ? 'Buy' : 'Sell'} ${cleanSize} ${instrument.symbol} @ ${fmtVal(price)}`
     );
   };
 
@@ -620,8 +648,10 @@ export const ChartWorkspace: React.FC<ChartWorkspaceProps> = ({
                 <div className="inline-flex items-stretch rounded-[var(--radius-sm)] overflow-hidden border border-[var(--border-default)] bg-[var(--bg-surface)]/90 backdrop-blur-sm">
                   <button
                     type="button"
-                    onClick={() => handlePaperOrder('short', sellBoxPrice)}
-                    title="One-click Sell"
+                    onClick={() =>
+                      handlePaperOrder('short', sellBoxPrice, Math.max(0.0001, Number(oneClickQty) || 1))
+                    }
+                    title={`One-click Sell (${oneClickQty} units)`}
                     className="px-2.5 py-1 flex flex-col items-start leading-tight hover:bg-[var(--color-bear-soft)] transition-colors cursor-pointer border-r border-[var(--border-subtle)]"
                   >
                     <span className="text-[12px] font-mono-num font-semibold text-[var(--color-bear)]">
@@ -631,13 +661,27 @@ export const ChartWorkspace: React.FC<ChartWorkspaceProps> = ({
                       SELL
                     </span>
                   </button>
-                  <div className="px-2 flex items-center justify-center text-[11px] font-mono-num text-[var(--text-muted)]">
-                    {spreadAmt < 1 ? spreadAmt.toFixed(2) : spreadAmt.toFixed(1)}
+                  <div className="px-1.5 flex flex-col items-center justify-center bg-[var(--bg-elevated)]/60">
+                    <input
+                      type="number"
+                      aria-label="One-click order quantity"
+                      step="any"
+                      min="0.0001"
+                      value={oneClickQty}
+                      onChange={(e) => setOneClickQty(e.target.value)}
+                      title={`Spread: ${spreadAmt < 1 ? spreadAmt.toFixed(2) : spreadAmt.toFixed(1)}`}
+                      className="w-12 h-4 text-center bg-transparent text-[11px] font-mono-num font-semibold text-[var(--text-primary)] focus:outline-none"
+                    />
+                    <span className="text-[9px] font-mono-num text-[var(--text-muted)] leading-none">
+                      qty
+                    </span>
                   </div>
                   <button
                     type="button"
-                    onClick={() => handlePaperOrder('long', buyBoxPrice)}
-                    title="One-click Buy"
+                    onClick={() =>
+                      handlePaperOrder('long', buyBoxPrice, Math.max(0.0001, Number(oneClickQty) || 1))
+                    }
+                    title={`One-click Buy (${oneClickQty} units)`}
                     className="px-2.5 py-1 flex flex-col items-end leading-tight hover:bg-[var(--color-bull-soft)] transition-colors cursor-pointer border-l border-[var(--border-subtle)]"
                   >
                     <span className="text-[12px] font-mono-num font-semibold text-[var(--color-accent)]">
@@ -692,7 +736,10 @@ export const ChartWorkspace: React.FC<ChartWorkspaceProps> = ({
                     <button
                       type="button"
                       title="Close position"
-                      onClick={() => closePosition(pos.id)}
+                      onClick={() => {
+                        closePosition(pos.id, displayPrice > 0 ? displayPrice : pos.entryPrice);
+                        if (chartSettings.executionSounds) playTerminalBeep('trade');
+                      }}
                       className="text-[var(--text-muted)] hover:text-[var(--color-bear)] cursor-pointer px-0.5"
                     >
                       ×
@@ -813,63 +860,77 @@ export const ChartWorkspace: React.FC<ChartWorkspaceProps> = ({
           )}
         </div>
 
-        {loading && candles.length === 0 ? (
-          <div className="flex-1 flex items-center justify-center text-[12px] text-[var(--text-muted)]">
+        <LightweightChartCanvas
+          symbolId={instrument.id}
+          symbolLabel={instrument.symbol}
+          displayName={instrument.displayName}
+          assetClass={instrument.assetClass}
+          timeframe={effectiveTimeframe}
+          candles={candles}
+          timeframeSeconds={tfStep}
+          theme={theme}
+          timezoneId={timezoneId}
+          chartType={chartType}
+          showVolume={showVolume}
+          chartSettings={chartSettings}
+          indicators={indicators}
+          indicatorColors={indicatorColors}
+          asianSessionSettings={asianSessionSettings}
+          scripts={scripts}
+          alerts={symbolAlerts}
+          positions={symbolPositions}
+          customEvents={symbolEvents}
+          economicEvents={economicEvents}
+          drawingTool={drawingTool}
+          stayInDrawingMode={stayInDrawingMode}
+          drawings={drawings}
+          drawingsLocked={drawingsLocked}
+          drawingsHidden={drawingsHidden}
+          indicatorsHidden={indicatorsHidden}
+          fitSignal={fitSignal}
+          zoomRequest={zoomRequest}
+          panRequest={panRequest}
+          goToTimeRequest={goToTimeRequest}
+          rangeRequest={rangeRequest}
+          replayTrades={replayTrades}
+          syncedCrosshairTime={syncedCrosshairTime}
+          onCrosshairTimeChange={onCrosshairTimeChange}
+          dataSource={dataSource}
+          lowBandwidth={lowBandwidth}
+          compareSymbols={isSplitPane ? [] : compareSymbols}
+          onQuickAlert={onQuickAlert}
+          onOpenSymbolSettings={() => onOpenSettings?.('symbol')}
+          onOpenOrderTicketAtPrice={onOpenOrderTicket ? (p) => onOpenOrderTicket(p) : undefined}
+          onAddDrawing={(d) => addDrawing(instrument.id, d)}
+          onUpdateDrawing={(d) => updateDrawing(instrument.id, d)}
+          onRemoveDrawing={(id) => removeDrawing(instrument.id, id)}
+          onReorderDrawing={(id, act) => reorderDrawing(instrument.id, id, act)}
+          onUndoDrawing={() => undoLastDrawing(instrument.id)}
+          onRedoDrawing={() => redoLastDrawing(instrument.id)}
+          onSetDrawingTool={setDrawingTool}
+          onReversePosition={(id) => reversePosition(id, displayPrice)}
+          onHoverCandle={(c, prev) => setHovered({ candle: c, prev })}
+          onChartContextMenu={(info) => setChartCtxMenu(info)}
+          onLoadEarlierHistory={onLoadEarlierHistory}
+        />
+        {chartSettings.showCountdown && countdown && !replayActive && candles.length > 0 && (
+          <div
+            className={`absolute bottom-8 z-10 pointer-events-none px-1.5 py-0.5 rounded text-[10.5px] font-mono-num font-semibold bg-[var(--bg-elevated)]/85 border border-[var(--border-subtle)] text-[var(--text-secondary)] backdrop-blur-sm ${
+              chartSettings.scalePosition === 'left' ? 'left-16' : 'right-16'
+            }`}
+          >
+            {countdown}
+          </div>
+        )}
+        {loading && candles.length === 0 && (
+          <div className="absolute inset-0 z-20 flex items-center justify-center bg-[var(--bg-canvas)]/70 backdrop-blur-[2px] text-[12px] text-[var(--text-muted)] pointer-events-none">
             Loading {instrument.symbol}...
           </div>
-        ) : (
-          <LightweightChartCanvas
-            symbolId={instrument.id}
-            symbolLabel={instrument.symbol}
-            displayName={instrument.displayName}
-            assetClass={instrument.assetClass}
-            timeframe={effectiveTimeframe}
-            candles={candles}
-            timeframeSeconds={tfStep}
-            theme={theme}
-            timezoneId={timezoneId}
-            chartType={chartType}
-            showVolume={showVolume}
-            chartSettings={chartSettings}
-            indicators={indicators}
-            indicatorColors={indicatorColors}
-            asianSessionSettings={asianSessionSettings}
-            scripts={scripts}
-            alerts={symbolAlerts}
-            positions={symbolPositions}
-            customEvents={symbolEvents}
-            economicEvents={economicEvents}
-            drawingTool={drawingTool}
-            stayInDrawingMode={stayInDrawingMode}
-            drawings={drawings}
-            drawingsLocked={drawingsLocked}
-            drawingsHidden={drawingsHidden}
-            indicatorsHidden={indicatorsHidden}
-            fitSignal={fitSignal}
-            zoomRequest={zoomRequest}
-            panRequest={panRequest}
-            goToTimeRequest={goToTimeRequest}
-            rangeRequest={rangeRequest}
-            replayTrades={replayTrades}
-            syncedCrosshairTime={syncedCrosshairTime}
-            onCrosshairTimeChange={onCrosshairTimeChange}
-            dataSource={dataSource}
-            lowBandwidth={lowBandwidth}
-            compareSymbols={isSplitPane ? [] : compareSymbols}
-            onQuickAlert={onQuickAlert}
-            onOpenSymbolSettings={() => onOpenSettings?.('symbol')}
-            onOpenOrderTicketAtPrice={onOpenOrderTicket ? (p) => onOpenOrderTicket(p) : undefined}
-            onAddDrawing={(d) => addDrawing(instrument.id, d)}
-            onUpdateDrawing={(d) => updateDrawing(instrument.id, d)}
-            onRemoveDrawing={(id) => removeDrawing(instrument.id, id)}
-            onReorderDrawing={(id, act) => reorderDrawing(instrument.id, id, act)}
-            onUndoDrawing={() => undoLastDrawing(instrument.id)}
-            onRedoDrawing={() => redoLastDrawing(instrument.id)}
-            onSetDrawingTool={setDrawingTool}
-            onReversePosition={(id) => reversePosition(id, displayPrice)}
-            onHoverCandle={(c, prev) => setHovered({ candle: c, prev })}
-            onChartContextMenu={(info) => setChartCtxMenu(info)}
-          />
+        )}
+        {loading && candles.length > 0 && (
+          <div className="absolute top-2.5 left-1/2 -translate-x-1/2 z-20 px-2.5 py-1 rounded-full bg-[var(--bg-surface)]/85 border border-[var(--border-subtle)] text-[11px] text-[var(--text-muted)] backdrop-blur-sm pointer-events-none">
+            Updating {instrument.symbol}...
+          </div>
         )}
       </div>
 

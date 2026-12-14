@@ -136,7 +136,13 @@ export function formatWithPrecision(price: number, mode: PrecisionMode): string 
     if (num === denom) return `${whole + (price >= 0 ? 1 : -1)}`;
     return `${whole} ${num}/${denom}`;
   }
-  const prec = mode === 'auto' ? precisionFor(price) : Math.min(15, Math.max(0, Number(mode)));
+  const rawPrec = Number(mode);
+  const prec =
+    mode === 'auto'
+      ? precisionFor(price)
+      : Number.isFinite(rawPrec)
+      ? Math.min(15, Math.max(0, Math.round(rawPrec)))
+      : precisionFor(price);
   return price.toFixed(prec);
 }
 

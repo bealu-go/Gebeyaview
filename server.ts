@@ -348,6 +348,17 @@ async function startServer() {
       condition?: unknown;
       value?: unknown;
       triggeredAt?: unknown;
+      payload?: {
+        symbolId?: unknown;
+        symbol?: unknown;
+        name?: unknown;
+        alertName?: unknown;
+        conditionType?: unknown;
+        condition?: unknown;
+        triggerValue?: unknown;
+        value?: unknown;
+        triggeredAt?: unknown;
+      };
     };
 
     if (typeof body.url !== 'string' || !body.url.trim()) {
@@ -368,13 +379,16 @@ async function startServer() {
     const controller = new AbortController();
     const timer = setTimeout(() => controller.abort(), 4000);
     try {
+      const nested = body.payload ?? {};
+      const rawVal = body.value ?? nested.triggerValue ?? nested.value ?? 0;
+      const rawAt = body.triggeredAt ?? nested.triggeredAt ?? Date.now();
       const outboundPayload = {
         source: 'GebeyaView',
-        symbol: String(body.symbol ?? '').slice(0, 24),
-        alertName: String(body.alertName ?? '').slice(0, 120),
-        condition: String(body.condition ?? '').slice(0, 80),
-        value: Number(body.value ?? 0),
-        triggeredAt: Number(body.triggeredAt ?? Date.now()),
+        symbol: String(body.symbol ?? nested.symbol ?? nested.symbolId ?? '').slice(0, 24),
+        alertName: String(body.alertName ?? nested.alertName ?? nested.name ?? '').slice(0, 120),
+        condition: String(body.condition ?? nested.condition ?? nested.conditionType ?? '').slice(0, 80),
+        value: Number.isFinite(Number(rawVal)) ? Number(rawVal) : 0,
+        triggeredAt: Number.isFinite(Number(rawAt)) ? Number(rawAt) : Date.now(),
       };
       const hookRes = await fetch(target.toString(), {
         method: 'POST',

@@ -16,7 +16,7 @@ import {
   X,
 } from 'lucide-react';
 import { useTerminalStore } from '../../store/useTerminalStore';
-import { IndicatorSettings } from '../../types/market';
+import { IndicatorSettings, TickerQuote } from '../../types/market';
 import { Button } from '../ui/Button';
 import { ToggleSwitch } from '../ui/ToggleSwitch';
 
@@ -24,6 +24,8 @@ interface ObjectTreeModalProps {
   open: boolean;
   symbolId: string;
   symbolLabel: string;
+  quotes?: Record<string, TickerQuote>;
+  currentPrice?: number;
   onClose: () => void;
   onOpenSettingsTab: (tab: 'indicators' | 'asian' | 'trading') => void;
 }
@@ -63,6 +65,8 @@ export const ObjectTreeModal: React.FC<ObjectTreeModalProps> = ({
   open,
   symbolId,
   symbolLabel,
+  quotes,
+  currentPrice,
   onClose,
   onOpenSettingsTab,
 }) => {
@@ -473,30 +477,37 @@ export const ObjectTreeModal: React.FC<ObjectTreeModalProps> = ({
                 </button>
               </div>
               <div className="space-y-1.5">
-                {symbolPositions.map((p) => (
-                  <div
-                    key={p.id}
-                    className="px-3 py-2.5 rounded-[var(--radius-sm)] bg-[var(--bg-elevated)]/65 border border-[var(--border-subtle)] flex items-center justify-between gap-2"
-                  >
-                    <span className="font-mono-num">
-                      <span
-                        className={`font-semibold mr-1.5 ${
-                          p.side === 'long' ? 'text-[var(--color-bull)]' : 'text-[var(--color-bear)]'
-                        }`}
-                      >
-                        {p.side.toUpperCase()} {p.size}
-                      </span>
-                      @ {p.entryPrice.toFixed(2)}
-                    </span>
-                    <button
-                      type="button"
-                      onClick={() => closePosition(p.id)}
-                      className="text-[12.5px] font-medium text-[var(--color-bear)] hover:underline cursor-pointer"
+                {symbolPositions.map((p) => {
+                  const mark =
+                    quotes?.[p.symbolId]?.price ??
+                    (p.symbolId === symbolId && currentPrice && currentPrice > 0
+                      ? currentPrice
+                      : p.entryPrice);
+                  return (
+                    <div
+                      key={p.id}
+                      className="px-3 py-2.5 rounded-[var(--radius-sm)] bg-[var(--bg-elevated)]/65 border border-[var(--border-subtle)] flex items-center justify-between gap-2"
                     >
-                      Close
-                    </button>
-                  </div>
-                ))}
+                      <span className="font-mono-num">
+                        <span
+                          className={`font-semibold mr-1.5 ${
+                            p.side === 'long' ? 'text-[var(--color-bull)]' : 'text-[var(--color-bear)]'
+                          }`}
+                        >
+                          {p.side.toUpperCase()} {p.size}
+                        </span>
+                        @ {p.entryPrice.toFixed(2)}
+                      </span>
+                      <button
+                        type="button"
+                        onClick={() => closePosition(p.id, mark)}
+                        className="text-[12.5px] font-medium text-[var(--color-bear)] hover:underline cursor-pointer"
+                      >
+                        Close
+                      </button>
+                    </div>
+                  );
+                })}
               </div>
             </div>
           )}

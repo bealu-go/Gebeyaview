@@ -4,29 +4,29 @@
 [data-theme='dark'] {
   color-scheme: dark;
 
-  /* Background layers (deep neutral slate, matching TradingView dark precision) */
+  /* Background layers (TradingView dark precision) */
   --bg-canvas: #0b0e14;
   --bg-surface: #131722;
-  --bg-elevated: #1a1f2e;
-  --bg-popover: rgba(24, 29, 41, 0.84);
-  --bg-popover-solid: #1b2130;
-  --bg-glass: rgba(18, 22, 32, 0.72);
-  --bg-glass-strong: rgba(16, 20, 30, 0.84);
-  --bg-glass-bar: rgba(19, 23, 34, 0.82);
-  --bg-hover: rgba(255, 255, 255, 0.065);
-  --bg-active: #252e42;
-  --bg-input: rgba(14, 18, 27, 0.75);
+  --bg-elevated: #1e222d;
+  --bg-popover: rgba(30, 34, 45, 0.92);
+  --bg-popover-solid: #1e222d;
+  --bg-glass: rgba(19, 23, 34, 0.88);
+  --bg-glass-strong: rgba(24, 28, 39, 0.94);
+  --bg-glass-bar: rgba(19, 23, 34, 0.92);
+  --bg-hover: rgba(255, 255, 255, 0.06);
+  --bg-active: #2a2e39;
+  --bg-input: rgba(16, 20, 29, 0.85);
 
   /* Borders & dividers */
-  --border-subtle: rgba(255, 255, 255, 0.075);
-  --border-default: rgba(255, 255, 255, 0.12);
-  --border-strong: rgba(255, 255, 255, 0.2);
+  --border-subtle: rgba(255, 255, 255, 0.08);
+  --border-default: rgba(255, 255, 255, 0.13);
+  --border-strong: rgba(255, 255, 255, 0.22);
   --glass-highlight: rgba(255, 255, 255, 0.08);
 
   /* Text hierarchy */
-  --text-primary: #e6e9f2;
-  --text-secondary: #9aa3b5;
-  --text-muted: #6c768a;
+  --text-primary: #d1d4dc;
+  --text-secondary: #8c92a4;
+  --text-muted: #787b86;
   --text-inverse: #ffffff;
 
   /* Market signal colors */
@@ -40,16 +40,16 @@
 
   /* Interactive accent */
   --color-accent: #2962ff;
-  --color-accent-hover: #3b71fe;
+  --color-accent-hover: #1e53e5;
   --color-accent-soft: rgba(41, 98, 255, 0.18);
 
   /* Chart grid & crosshair */
-  --chart-grid: rgba(42, 52, 72, 0.42);
-  --chart-crosshair: #787b86;
+  --chart-grid: rgba(42, 46, 57, 0.55);
+  --chart-crosshair: #758696;
   --chart-crosshair-label: #2a2e39;
 
-  /* Typography — Neo-grotesque sans + tabular monospace */
-  --font-sans: 'DM Sans', 'Plus Jakarta Sans', -apple-system, BlinkMacSystemFont, sans-serif;
+  /* Typography — Crisp TradingView proportional neo-grotesque sans + code mono */
+  --font-sans: 'Plus Jakarta Sans', -apple-system, BlinkMacSystemFont, 'Trebuchet MS', sans-serif;
   --font-mono: 'JetBrains Mono', ui-monospace, SFMono-Regular, monospace;
 
   /* Typography scale */
@@ -84,17 +84,17 @@
 [data-theme='light'] {
   color-scheme: light;
 
-  --bg-canvas: #eef1f6;
+  --bg-canvas: #f0f3fa;
   --bg-surface: #ffffff;
-  --bg-elevated: #f4f6fa;
-  --bg-popover: rgba(255, 255, 255, 0.84);
+  --bg-elevated: #f8f9fd;
+  --bg-popover: rgba(255, 255, 255, 0.92);
   --bg-popover-solid: #ffffff;
-  --bg-glass: rgba(255, 255, 255, 0.78);
-  --bg-glass-strong: rgba(252, 253, 255, 0.88);
-  --bg-glass-bar: rgba(255, 255, 255, 0.84);
+  --bg-glass: rgba(255, 255, 255, 0.88);
+  --bg-glass-strong: rgba(255, 255, 255, 0.95);
+  --bg-glass-bar: rgba(255, 255, 255, 0.92);
   --bg-hover: rgba(19, 23, 34, 0.055);
-  --bg-active: #e4ebf7;
-  --bg-input: rgba(244, 246, 250, 0.85);
+  --bg-active: #e3effd;
+  --bg-input: rgba(244, 246, 250, 0.9);
 
   --border-subtle: rgba(19, 23, 34, 0.08);
   --border-default: rgba(19, 23, 34, 0.13);
@@ -102,8 +102,8 @@
   --glass-highlight: rgba(255, 255, 255, 0.85);
 
   --text-primary: #131722;
-  --text-secondary: #4c5567;
-  --text-muted: #788296;
+  --text-secondary: #4c525e;
+  --text-muted: #787b86;
   --text-inverse: #ffffff;
 
   --color-bull: #089981;

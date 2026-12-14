@@ -1,5 +1,5 @@
 import { create } from 'zustand';
-import { persist } from 'zustand/middleware';
+import { createJSONStorage, persist } from 'zustand/middleware';
 import {
   AlertHistoryEntry,
   AsianSessionSettings,
@@ -90,7 +90,7 @@ export const DEFAULT_CHART_SETTINGS: ChartSettings = {
   wickUpColor: '#089981',
   wickDownColor: '#f23645',
   colorBasedOnPrevClose: false,
-  showExtendedHours: false,
+  showExtendedHours: true,
   dataAdjustment: 'regular',
   showDividends: true,
   showLastPriceLine: true,
@@ -242,6 +242,8 @@ export interface TerminalState {
   drawingsHidden: boolean;
   drawingsBySymbol: Record<string, ChartDrawing[]>;
   redoBySymbol: Record<string, ChartDrawing[]>;
+  undoStackBySymbol: Record<string, ChartDrawing[][]>;
+  redoStackBySymbol: Record<string, ChartDrawing[][]>;
   drawingTemplates: DrawingTemplate[];
   favoriteTools: DrawingToolMode[];
   favoriteTimeframes: Timeframe[];
@@ -303,6 +305,7 @@ export interface TerminalState {
   setSyncCrosshair: (sync: boolean) => void;
   setSyncTimeframe: (sync: boolean) => void;
   saveLayout: (name: string) => void;
+  updateActiveLayoutSnapshot: () => void;
   loadLayout: (id: string) => void;
   renameLayout: (id: string, name: string) => void;
   deleteLayout: (id: string) => void;
@@ -354,17 +357,19 @@ export interface TerminalState {
   addAlertHistory: (entry: AlertHistoryEntry) => void;
   clearAlertHistory: () => void;
   markAlertsRead: () => void;
-  addPosition: (pos: SimulatedPosition) => void;
+  addPosition: (pos: SimulatedPosition) => { ok: boolean; error?: string };
   updatePosition: (
     id: string,
     patch: Partial<Pick<SimulatedPosition, 'tpPrice' | 'slPrice' | 'entryPrice' | 'size'>>
   ) => void;
   reversePosition: (id: string, currentPrice: number) => void;
   closePosition: (id: string, exitPrice?: number) => void;
-  placePendingOrder: (order: PendingOrder) => void;
+  placePendingOrder: (order: PendingOrder) => { ok: boolean; error?: string };
   updatePendingOrder: (
     id: string,
-    patch: Partial<Pick<PendingOrder, 'limitPrice' | 'stopPrice' | 'tpPrice' | 'slPrice' | 'size' | 'status'>>
+    patch: Partial<
+      Pick<PendingOrder, 'limitPrice' | 'stopPrice' | 'stopTriggered' | 'tpPrice' | 'slPrice' | 'size' | 'status'>
+    >
   ) => void;
   cancelPendingOrder: (id: string) => void;
   fillPendingOrder: (id: string, fillPrice: number) => void;
@@ -406,6 +411,8 @@ export interface TerminalState {
   reorderWatchlist: (fromIndex: number, toIndex: number) => void;
   switchWatchlist: (name: string) => void;
   createWatchlist: (name: string) => void;
+  renameWatchlist: (oldName: string, newName: string) => void;
+  deleteWatchlist: (name: string) => void;
 
   setNewsOpen: (open: boolean) => void;
   toggleNews: () => void;
@@ -507,11 +514,13 @@ const INITIAL_SETTINGS = {
   drawingsHidden: false,
   drawingsBySymbol: {} as Record<string, ChartDrawing[]>,
   redoBySymbol: {} as Record<string, ChartDrawing[]>,
+  undoStackBySymbol: {} as Record<string, ChartDrawing[][]>,
+  redoStackBySymbol: {} as Record<string, ChartDrawing[][]>,
   drawingTemplates: [] as DrawingTemplate[],
   favoriteTools: ['trendline', 'hline', 'fib', 'rect', 'long'] as DrawingToolMode[],
   favoriteTimeframes: ['1m', '5m', '15m', '30m', '1h', '2h', '4h', '1d', '1w'] as Timeframe[],
   favoritesBarOpen: true,
-  favoritesBarPos: { x: 64, y: 66 },
+  favoritesBarPos: { x: 64, y: 108 },
   alerts: [] as PriceAlert[],
   alertHistory: [] as AlertHistoryEntry[],
   unreadAlertsCount: 0,
@@ -536,6 +545,34 @@ const INITIAL_SETTINGS = {
   newsOpen: false,
   newsHeight: 200,
 };
+
+const safeStorage = createJSONStorage(() => ({
+  getItem: (name: string): string | null => {
+    try {
+      return typeof window !== 'undefined' ? window.localStorage.getItem(name) : null;
+    } catch {
+      return null;
+    }
+  },
+  setItem: (name: string, value: string): void => {
+    try {
+      if (typeof window !== 'undefined') window.localStorage.setItem(name, value);
+    } catch {
+      // ignore storage quota or restricted iframe errors
+    }
+  },
+  removeItem: (name: string): void => {
+    try {
+      if (typeof window !== 'undefined') window.localStorage.removeItem(name);
+    } catch {
+      // ignore
+    }
+  },
+}));
+
+const PAPER_MAX_LEVERAGE = 10;
+let lastUndoEditKey = '';
+let lastUndoEditAt = 0;
 
 function simpleHash(str: string): string {
   let h = 2166136261;
@@ -683,14 +720,43 @@ export const useTerminalStore = create<TerminalState>()(
                 id,
                 name: finalName,
                 splitMode: s.splitMode,
+                splitSymbols: [...s.splitSymbols],
                 activeSymbol: s.activeSymbol,
                 timeframe: s.timeframe,
                 chartType: s.chartType,
                 indicators: { ...s.indicators },
+                indicatorColors: { ...s.indicatorColors },
+                chartSettings: { ...s.chartSettings },
+                compareSymbols: s.compareSymbols.map((c) => ({ ...c })),
+                asianSessionSettings: { ...s.asianSessionSettings },
                 updatedAt: Date.now(),
               },
               ...s.savedLayouts,
             ],
+          };
+        }),
+      updateActiveLayoutSnapshot: () =>
+        set((s) => {
+          if (!s.activeLayoutId) return s;
+          return {
+            savedLayouts: s.savedLayouts.map((l) =>
+              l.id === s.activeLayoutId
+                ? {
+                    ...l,
+                    splitMode: s.splitMode,
+                    splitSymbols: [...s.splitSymbols],
+                    activeSymbol: s.activeSymbol,
+                    timeframe: s.timeframe,
+                    chartType: s.chartType,
+                    indicators: { ...s.indicators },
+                    indicatorColors: { ...s.indicatorColors },
+                    chartSettings: { ...s.chartSettings },
+                    compareSymbols: s.compareSymbols.map((c) => ({ ...c })),
+                    asianSessionSettings: { ...s.asianSessionSettings },
+                    updatedAt: Date.now(),
+                  }
+                : l
+            ),
           };
         }),
       loadLayout: (id) =>
@@ -701,10 +767,26 @@ export const useTerminalStore = create<TerminalState>()(
             activeLayoutId: found.id,
             activeLayoutName: found.name,
             splitMode: found.splitMode,
+            splitSymbols:
+              Array.isArray(found.splitSymbols) && found.splitSymbols.length >= 6
+                ? [...found.splitSymbols]
+                : s.splitSymbols,
             activeSymbol: found.activeSymbol,
             timeframe: found.timeframe,
             chartType: found.chartType,
             indicators: { ...s.indicators, ...found.indicators },
+            indicatorColors: found.indicatorColors
+              ? { ...s.indicatorColors, ...found.indicatorColors }
+              : s.indicatorColors,
+            chartSettings: found.chartSettings
+              ? { ...s.chartSettings, ...found.chartSettings }
+              : s.chartSettings,
+            compareSymbols: Array.isArray(found.compareSymbols)
+              ? found.compareSymbols.map((c) => ({ ...c }))
+              : s.compareSymbols,
+            asianSessionSettings: found.asianSessionSettings
+              ? { ...s.asianSessionSettings, ...found.asianSessionSettings }
+              : s.asianSessionSettings,
           };
         }),
       renameLayout: (id, name) =>
@@ -792,34 +874,75 @@ export const useTerminalStore = create<TerminalState>()(
         set((s) => ({ drawingsHidden: !s.drawingsHidden })),
 
       addDrawing: (symbolId, drawing) =>
-        set((s) => ({
-          drawingsBySymbol: {
-            ...s.drawingsBySymbol,
-            [symbolId]: [...(s.drawingsBySymbol[symbolId] ?? []), drawing],
-          },
-          redoBySymbol: {
-            ...s.redoBySymbol,
-            [symbolId]: [],
-          },
-        })),
+        set((s) => {
+          const cur = s.drawingsBySymbol[symbolId] ?? [];
+          const prevStack = (s.undoStackBySymbol[symbolId] ?? []).slice(-39);
+          return {
+            drawingsBySymbol: {
+              ...s.drawingsBySymbol,
+              [symbolId]: [...cur, drawing],
+            },
+            undoStackBySymbol: {
+              ...s.undoStackBySymbol,
+              [symbolId]: [...prevStack, cur],
+            },
+            redoStackBySymbol: {
+              ...s.redoStackBySymbol,
+              [symbolId]: [],
+            },
+            redoBySymbol: {
+              ...s.redoBySymbol,
+              [symbolId]: [],
+            },
+          };
+        }),
       updateDrawing: (symbolId, drawing) =>
-        set((s) => ({
-          drawingsBySymbol: {
-            ...s.drawingsBySymbol,
-            [symbolId]: (s.drawingsBySymbol[symbolId] ?? []).map((d) =>
-              d.id === drawing.id ? drawing : d
-            ),
-          },
-        })),
+        set((s) => {
+          const cur = s.drawingsBySymbol[symbolId] ?? [];
+          const now = Date.now();
+          const editKey = `${symbolId}:${drawing.id}`;
+          const shouldPushSnapshot =
+            editKey !== lastUndoEditKey || now - lastUndoEditAt > 450;
+          lastUndoEditKey = editKey;
+          lastUndoEditAt = now;
+          const prevStack = s.undoStackBySymbol[symbolId] ?? [];
+          return {
+            drawingsBySymbol: {
+              ...s.drawingsBySymbol,
+              [symbolId]: cur.map((d) => (d.id === drawing.id ? drawing : d)),
+            },
+            undoStackBySymbol: shouldPushSnapshot
+              ? {
+                  ...s.undoStackBySymbol,
+                  [symbolId]: [...prevStack.slice(-39), cur],
+                }
+              : s.undoStackBySymbol,
+            redoStackBySymbol: shouldPushSnapshot
+              ? { ...s.redoStackBySymbol, [symbolId]: [] }
+              : s.redoStackBySymbol,
+          };
+        }),
       removeDrawing: (symbolId, drawingId) =>
-        set((s) => ({
-          drawingsBySymbol: {
-            ...s.drawingsBySymbol,
-            [symbolId]: (s.drawingsBySymbol[symbolId] ?? []).filter(
-              (d) => d.id !== drawingId
-            ),
-          },
-        })),
+        set((s) => {
+          const cur = s.drawingsBySymbol[symbolId] ?? [];
+          const removed = cur.find((d) => d.id === drawingId);
+          if (!removed) return s;
+          const prevStack = (s.undoStackBySymbol[symbolId] ?? []).slice(-39);
+          return {
+            drawingsBySymbol: {
+              ...s.drawingsBySymbol,
+              [symbolId]: cur.filter((d) => d.id !== drawingId),
+            },
+            undoStackBySymbol: {
+              ...s.undoStackBySymbol,
+              [symbolId]: [...prevStack, cur],
+            },
+            redoStackBySymbol: {
+              ...s.redoStackBySymbol,
+              [symbolId]: [],
+            },
+          };
+        }),
       reorderDrawing: (symbolId, drawingId, action) =>
         set((s) => {
           const arr = [...(s.drawingsBySymbol[symbolId] ?? [])];
@@ -839,13 +962,32 @@ export const useTerminalStore = create<TerminalState>()(
         }),
       undoLastDrawing: (symbolId) =>
         set((s) => {
-          const arr = s.drawingsBySymbol[symbolId] ?? [];
-          if (arr.length === 0) return s;
-          const last = arr[arr.length - 1];
+          const cur = s.drawingsBySymbol[symbolId] ?? [];
+          const stack = s.undoStackBySymbol[symbolId] ?? [];
+          if (stack.length > 0) {
+            const prevSnapshot = stack[stack.length - 1];
+            const redoStack = (s.redoStackBySymbol[symbolId] ?? []).slice(-39);
+            return {
+              drawingsBySymbol: {
+                ...s.drawingsBySymbol,
+                [symbolId]: prevSnapshot,
+              },
+              undoStackBySymbol: {
+                ...s.undoStackBySymbol,
+                [symbolId]: stack.slice(0, -1),
+              },
+              redoStackBySymbol: {
+                ...s.redoStackBySymbol,
+                [symbolId]: [...redoStack, cur],
+              },
+            };
+          }
+          if (cur.length === 0) return s;
+          const last = cur[cur.length - 1];
           return {
             drawingsBySymbol: {
               ...s.drawingsBySymbol,
-              [symbolId]: arr.slice(0, -1),
+              [symbolId]: cur.slice(0, -1),
             },
             redoBySymbol: {
               ...s.redoBySymbol,
@@ -855,13 +997,33 @@ export const useTerminalStore = create<TerminalState>()(
         }),
       redoLastDrawing: (symbolId) =>
         set((s) => {
+          const cur = s.drawingsBySymbol[symbolId] ?? [];
+          const rStack = s.redoStackBySymbol[symbolId] ?? [];
+          if (rStack.length > 0) {
+            const nextSnapshot = rStack[rStack.length - 1];
+            const uStack = (s.undoStackBySymbol[symbolId] ?? []).slice(-39);
+            return {
+              drawingsBySymbol: {
+                ...s.drawingsBySymbol,
+                [symbolId]: nextSnapshot,
+              },
+              undoStackBySymbol: {
+                ...s.undoStackBySymbol,
+                [symbolId]: [...uStack, cur],
+              },
+              redoStackBySymbol: {
+                ...s.redoStackBySymbol,
+                [symbolId]: rStack.slice(0, -1),
+              },
+            };
+          }
           const rArr = s.redoBySymbol[symbolId] ?? [];
           if (rArr.length === 0) return s;
           const item = rArr[rArr.length - 1];
           return {
             drawingsBySymbol: {
               ...s.drawingsBySymbol,
-              [symbolId]: [...(s.drawingsBySymbol[symbolId] ?? []), item],
+              [symbolId]: [...cur, item],
             },
             redoBySymbol: {
               ...s.redoBySymbol,
@@ -870,16 +1032,27 @@ export const useTerminalStore = create<TerminalState>()(
           };
         }),
       clearDrawings: (symbolId) =>
-        set((s) => ({
-          drawingsBySymbol: {
-            ...s.drawingsBySymbol,
-            [symbolId]: [],
-          },
-          redoBySymbol: {
-            ...s.redoBySymbol,
-            [symbolId]: [],
-          },
-        })),
+        set((s) => {
+          const cur = s.drawingsBySymbol[symbolId] ?? [];
+          const prevStack = (s.undoStackBySymbol[symbolId] ?? []).slice(-39);
+          return {
+            drawingsBySymbol: {
+              ...s.drawingsBySymbol,
+              [symbolId]: [],
+            },
+            undoStackBySymbol: cur.length > 0
+              ? { ...s.undoStackBySymbol, [symbolId]: [...prevStack, cur] }
+              : s.undoStackBySymbol,
+            redoStackBySymbol: {
+              ...s.redoStackBySymbol,
+              [symbolId]: [],
+            },
+            redoBySymbol: {
+              ...s.redoBySymbol,
+              [symbolId]: [],
+            },
+          };
+        }),
       saveDrawingTemplate: (tpl) =>
         set((s) => ({
           drawingTemplates: [
@@ -929,7 +1102,26 @@ export const useTerminalStore = create<TerminalState>()(
         })),
       clearAlertHistory: () => set({ alertHistory: [], unreadAlertsCount: 0 }),
       markAlertsRead: () => set({ unreadAlertsCount: 0 }),
-      addPosition: (pos) => set((s) => ({ positions: [pos, ...s.positions] })),
+      addPosition: (pos) => {
+        const s = get();
+        if (!Number.isFinite(pos.size) || pos.size <= 0 || !Number.isFinite(pos.entryPrice) || pos.entryPrice <= 0) {
+          return { ok: false, error: 'Invalid order size or price.' };
+        }
+        const usedMargin = s.positions.reduce(
+          (acc, p) => acc + (p.size * p.entryPrice) / PAPER_MAX_LEVERAGE,
+          0
+        );
+        const reqMargin = (pos.size * pos.entryPrice) / PAPER_MAX_LEVERAGE;
+        const available = s.paperBalance - usedMargin;
+        if (s.paperBalance <= 0 || reqMargin > available) {
+          return {
+            ok: false,
+            error: `Insufficient paper buying power (needs $${reqMargin.toFixed(0)} margin at ${PAPER_MAX_LEVERAGE}x, $${Math.max(0, available).toFixed(0)} free).`,
+          };
+        }
+        set((st) => ({ positions: [pos, ...st.positions] }));
+        return { ok: true };
+      },
       updatePosition: (id, patch) =>
         set((s) => ({
           positions: s.positions.map((p) => (p.id === id ? { ...p, ...patch } : p)),
@@ -979,8 +1171,26 @@ export const useTerminalStore = create<TerminalState>()(
             paperBalance: s.paperBalance + realizedPnl,
           };
         }),
-      placePendingOrder: (order) =>
-        set((s) => ({ pendingOrders: [order, ...s.pendingOrders] })),
+      placePendingOrder: (order) => {
+        const s = get();
+        const refPx = order.limitPrice || order.stopPrice || 0;
+        if (!Number.isFinite(order.size) || order.size <= 0 || refPx <= 0) {
+          return { ok: false, error: 'Invalid pending order size or price.' };
+        }
+        const usedMargin = s.positions.reduce(
+          (acc, p) => acc + (p.size * p.entryPrice) / PAPER_MAX_LEVERAGE,
+          0
+        );
+        const reqMargin = (order.size * refPx) / PAPER_MAX_LEVERAGE;
+        if (s.paperBalance <= 0 || reqMargin > s.paperBalance - usedMargin) {
+          return {
+            ok: false,
+            error: `Insufficient paper buying power for order ($${reqMargin.toFixed(0)} margin required).`,
+          };
+        }
+        set((st) => ({ pendingOrders: [order, ...st.pendingOrders] }));
+        return { ok: true };
+      },
       updatePendingOrder: (id, patch) =>
         set((s) => ({
           pendingOrders: s.pendingOrders.map((o) => (o.id === id ? { ...o, ...patch } : o)),
@@ -1265,6 +1475,36 @@ export const useTerminalStore = create<TerminalState>()(
           };
         }),
 
+      renameWatchlist: (oldName, newName) =>
+        set((s) => {
+          const clean = newName.trim();
+          if (!clean || clean === oldName || !s.watchlistsByName[oldName]) return s;
+          if (s.watchlistsByName[clean]) return s;
+          const nextMap = { ...s.watchlistsByName };
+          nextMap[clean] = nextMap[oldName];
+          delete nextMap[oldName];
+          return {
+            watchlistsByName: nextMap,
+            activeWatchlistName: s.activeWatchlistName === oldName ? clean : s.activeWatchlistName,
+          };
+        }),
+
+      deleteWatchlist: (name) =>
+        set((s) => {
+          const names = Object.keys(s.watchlistsByName);
+          if (names.length <= 1 || !s.watchlistsByName[name]) return s;
+          const nextMap = { ...s.watchlistsByName };
+          delete nextMap[name];
+          const remaining = Object.keys(nextMap);
+          const nextActive =
+            s.activeWatchlistName === name ? remaining[0] : s.activeWatchlistName;
+          return {
+            watchlistsByName: nextMap,
+            activeWatchlistName: nextActive,
+            watchlist: nextMap[nextActive] ?? [...DEFAULT_WATCHLIST],
+          };
+        }),
+
       setNewsOpen: (newsOpen) => set({ newsOpen }),
       toggleNews: () => set((s) => ({ newsOpen: !s.newsOpen })),
       setNewsHeight: (height) =>
@@ -1366,40 +1606,98 @@ export const useTerminalStore = create<TerminalState>()(
     }),
     {
       name: 'gebeya.terminal.v4',
+      storage: safeStorage,
+      partialize: (state) => {
+        const {
+          undoStackBySymbol: _u,
+          redoStackBySymbol: _r,
+          ...rest
+        } = state;
+        return rest;
+      },
       merge: (persistedState, currentState) => {
-        const persisted = (persistedState ?? {}) as Partial<TerminalState>;
+        const persisted =
+          persistedState && typeof persistedState === 'object'
+            ? (persistedState as Partial<TerminalState>)
+            : {};
+        const arrOr = <T,>(val: unknown, fallback: T[]): T[] =>
+          Array.isArray(val) ? (val as T[]) : fallback;
+        const objOr = <T extends Record<string, unknown>>(val: unknown, fallback: T): T =>
+          val && typeof val === 'object' && !Array.isArray(val) ? (val as T) : fallback;
+
+        const safeWatchlist = arrOr(persisted.watchlist, currentState.watchlist).filter(
+          (x): x is string => typeof x === 'string' && x.length > 0
+        );
+        const rawWlMap = objOr(persisted.watchlistsByName, currentState.watchlistsByName);
+        const safeWlMap: Record<string, string[]> = {};
+        for (const [k, v] of Object.entries(rawWlMap)) {
+          if (Array.isArray(v)) safeWlMap[k] = v.filter((x): x is string => typeof x === 'string');
+        }
+        if (Object.keys(safeWlMap).length === 0) {
+          safeWlMap.Main = safeWatchlist.length > 0 ? safeWatchlist : [...DEFAULT_WATCHLIST];
+        }
+        const safeActiveWlName =
+          typeof persisted.activeWatchlistName === 'string' && safeWlMap[persisted.activeWatchlistName]
+            ? persisted.activeWatchlistName
+            : Object.keys(safeWlMap)[0];
+
         return {
           ...currentState,
           ...persisted,
           drawingToolbarOpen: true,
+          accounts: arrOr(persisted.accounts, currentState.accounts),
+          savedLayouts: arrOr(persisted.savedLayouts, currentState.savedLayouts),
+          indicatorTemplates: arrOr(persisted.indicatorTemplates, currentState.indicatorTemplates),
+          drawingTemplates: arrOr(persisted.drawingTemplates, currentState.drawingTemplates),
+          favoriteTools: arrOr(persisted.favoriteTools, currentState.favoriteTools),
+          favoriteTimeframes: arrOr(persisted.favoriteTimeframes, currentState.favoriteTimeframes),
+          alerts: arrOr(persisted.alerts, currentState.alerts),
+          alertHistory: arrOr(persisted.alertHistory, currentState.alertHistory),
+          positions: arrOr(persisted.positions, currentState.positions),
+          pendingOrders: arrOr(persisted.pendingOrders, currentState.pendingOrders),
+          closedTrades: arrOr(persisted.closedTrades, currentState.closedTrades),
+          compareSymbols: arrOr(persisted.compareSymbols, currentState.compareSymbols),
+          customEvents: arrOr(persisted.customEvents, currentState.customEvents),
+          screenerPresets: arrOr(persisted.screenerPresets, currentState.screenerPresets),
+          scripts: arrOr(persisted.scripts, currentState.scripts),
+          pinnedSymbols: arrOr(persisted.pinnedSymbols, currentState.pinnedSymbols),
+          watchlist: safeWatchlist.length > 0 ? safeWatchlist : [...DEFAULT_WATCHLIST],
+          watchlistsByName: safeWlMap,
+          activeWatchlistName: safeActiveWlName,
+          paperBalance:
+            typeof persisted.paperBalance === 'number' && Number.isFinite(persisted.paperBalance)
+              ? persisted.paperBalance
+              : currentState.paperBalance,
           chartSettings: {
             ...currentState.chartSettings,
-            ...(persisted.chartSettings ?? {}),
+            ...objOr(persisted.chartSettings, {}),
           },
           indicators: {
             ...currentState.indicators,
-            ...(persisted.indicators ?? {}),
+            ...objOr(persisted.indicators, {}),
           },
           indicatorColors: {
             ...currentState.indicatorColors,
-            ...(persisted.indicatorColors ?? {}),
+            ...objOr(persisted.indicatorColors, {}),
           },
           asianSessionSettings: {
             ...currentState.asianSessionSettings,
-            ...(persisted.asianSessionSettings ?? {}),
+            ...objOr(persisted.asianSessionSettings, {}),
           },
-          drawingsBySymbol: persisted.drawingsBySymbol ?? currentState.drawingsBySymbol,
-          drawingFoldersBySymbol:
-            persisted.drawingFoldersBySymbol ?? currentState.drawingFoldersBySymbol,
-          watchlistFlags: persisted.watchlistFlags ?? currentState.watchlistFlags,
-          pendingOrders: persisted.pendingOrders ?? currentState.pendingOrders,
-          closedTrades: persisted.closedTrades ?? currentState.closedTrades,
+          drawingsBySymbol: objOr(persisted.drawingsBySymbol, currentState.drawingsBySymbol),
+          drawingFoldersBySymbol: objOr(
+            persisted.drawingFoldersBySymbol,
+            currentState.drawingFoldersBySymbol
+          ),
+          watchlistFlags: objOr(persisted.watchlistFlags, currentState.watchlistFlags),
           splitSymbols:
             Array.isArray(persisted.splitSymbols) && persisted.splitSymbols.length >= 6
               ? persisted.splitSymbols
               : [
-                  ...(persisted.splitSymbols ?? []),
-                  ...currentState.splitSymbols.slice((persisted.splitSymbols ?? []).length),
+                  ...(Array.isArray(persisted.splitSymbols) ? persisted.splitSymbols : []),
+                  ...currentState.splitSymbols.slice(
+                    Array.isArray(persisted.splitSymbols) ? persisted.splitSymbols.length : 0
+                  ),
                 ].slice(0, 6),
         };
       },

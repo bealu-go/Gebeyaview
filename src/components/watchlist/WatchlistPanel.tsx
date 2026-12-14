@@ -1,4 +1,4 @@
-import React, { useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
   Activity,
   BarChart3,
@@ -6,9 +6,11 @@ import {
   FolderPlus,
   GripVertical,
   PanelRightClose,
+  Pencil,
   Pin,
   Plus,
   Search,
+  Trash2,
   X,
 } from 'lucide-react';
 import { getInstrumentById } from '../../data/providers/ProviderRegistry';
@@ -61,6 +63,8 @@ export const WatchlistPanel: React.FC<WatchlistPanelProps> = ({
     activeWatchlistName,
     switchWatchlist,
     createWatchlist,
+    renameWatchlist,
+    deleteWatchlist,
     pinnedSymbols,
     watchlistFlags,
     setWatchlistFlag,
@@ -75,6 +79,33 @@ export const WatchlistPanel: React.FC<WatchlistPanelProps> = ({
   const [dragIndex, setDragIndex] = useState<number | null>(null);
   const [creatingList, setCreatingList] = useState(false);
   const [newListName, setNewListName] = useState('');
+  const [renamingList, setRenamingList] = useState(false);
+  const [renameListVal, setRenameListVal] = useState('');
+  const prevPricesRef = useRef<Record<string, number>>({});
+  const [tickFlashes, setTickFlashes] = useState<Record<string, 'up' | 'down'>>({});
+
+  useEffect(() => {
+    const nextFlashes: Record<string, 'up' | 'down'> = {};
+    for (const id of watchlist) {
+      const p = quotes[id]?.price;
+      if (p === undefined || !Number.isFinite(p)) continue;
+      const prev = prevPricesRef.current[id];
+      if (prev !== undefined && p !== prev) {
+        nextFlashes[id] = p > prev ? 'up' : 'down';
+      }
+      prevPricesRef.current[id] = p;
+    }
+    if (Object.keys(nextFlashes).length === 0) return;
+    setTickFlashes((prev) => ({ ...prev, ...nextFlashes }));
+    const tid = window.setTimeout(() => {
+      setTickFlashes((prev) => {
+        const copy = { ...prev };
+        for (const k of Object.keys(nextFlashes)) delete copy[k];
+        return copy;
+      });
+    }, 560);
+    return () => window.clearTimeout(tid);
+  }, [quotes, watchlist]);
 
   const handleSelectSymbol = (id: string) => {
     setActiveSymbol(id);
@@ -164,22 +195,54 @@ export const WatchlistPanel: React.FC<WatchlistPanelProps> = ({
 
       {/* Header with Multi-Watchlist Switcher */}
       <div className="h-11 px-3 border-b border-[var(--border-subtle)] flex items-center justify-between gap-2 shrink-0">
-        <div className="flex items-center gap-1.5 min-w-0">
+        <div className="flex items-center gap-1 min-w-0">
           <Select
             aria-label="Active watchlist"
             value={activeWatchlistName}
-            onChange={(e) => switchWatchlist(e.target.value)}
+            onChange={(e) => {
+              switchWatchlist(e.target.value);
+              setRenamingList(false);
+            }}
             options={listNames.map((n) => ({ value: n, label: n }))}
-            className="h-8 text-[13px] font-semibold max-w-[165px]"
+            className="h-8 text-[13px] font-semibold max-w-[130px]"
           />
           <Button
             size="xs"
-            onClick={() => setCreatingList((v) => !v)}
+            onClick={() => {
+              setCreatingList((v) => !v);
+              setRenamingList(false);
+            }}
             title="New watchlist"
             aria-label="Create new watchlist"
           >
-            <FolderPlus className="w-4 h-4" />
+            <FolderPlus className="w-3.5 h-3.5" />
           </Button>
+          <Button
+            size="xs"
+            onClick={() => {
+              setRenameListVal(activeWatchlistName);
+              setRenamingList((v) => !v);
+              setCreatingList(false);
+            }}
+            title="Rename watchlist"
+            aria-label="Rename active watchlist"
+          >
+            <Pencil className="w-3.5 h-3.5" />
+          </Button>
+          {listNames.length > 1 && (
+            <Button
+              size="xs"
+              onClick={() => {
+                setRenamingList(false);
+                deleteWatchlist(activeWatchlistName);
+              }}
+              title={`Delete watchlist "${activeWatchlistName}"`}
+              aria-label="Delete active watchlist"
+              className="hover:text-[var(--color-bear)]"
+            >
+              <Trash2 className="w-3.5 h-3.5" />
+            </Button>
+          )}
         </div>
         <div className="flex items-center gap-1.5 shrink-0">
           <Button
@@ -227,6 +290,34 @@ export const WatchlistPanel: React.FC<WatchlistPanelProps> = ({
           />
           <Button type="submit" size="sm" variant="primary">
             Add
+          </Button>
+        </form>
+      )}
+
+      {renamingList && (
+        <form
+          onSubmit={(e) => {
+            e.preventDefault();
+            if (renameListVal.trim()) {
+              renameWatchlist(activeWatchlistName, renameListVal.trim());
+            }
+            setRenamingList(false);
+          }}
+          className="p-2.5 border-b border-[var(--border-subtle)] bg-[var(--bg-elevated)] flex items-center gap-2 shrink-0"
+        >
+          <input
+            type="text"
+            placeholder="Rename watchlist..."
+            value={renameListVal}
+            onChange={(e) => setRenameListVal(e.target.value)}
+            autoFocus
+            className="flex-1 h-8 px-2.5 rounded-[var(--radius-sm)] bg-[var(--bg-input)] border border-[var(--border-default)] text-[13px]"
+          />
+          <Button type="submit" size="sm" variant="primary">
+            Save
+          </Button>
+          <Button type="button" size="sm" onClick={() => setRenamingList(false)}>
+            Cancel
           </Button>
         </form>
       )}
@@ -430,7 +521,15 @@ export const WatchlistPanel: React.FC<WatchlistPanelProps> = ({
                     )}
                   </div>
 
-                  <div className="w-[74px] text-right font-mono-num text-[12.5px] font-medium text-[var(--text-primary)] shrink-0">
+                  <div
+                    className={`w-[74px] text-right font-mono-num text-[12.5px] font-medium text-[var(--text-primary)] px-1 shrink-0 transition-colors ${
+                      tickFlashes[id] === 'up'
+                        ? 'tv-tick-up'
+                        : tickFlashes[id] === 'down'
+                        ? 'tv-tick-down'
+                        : ''
+                    }`}
+                  >
                     {quote ? formatPrice(quote.price) : '--'}
                   </div>
 

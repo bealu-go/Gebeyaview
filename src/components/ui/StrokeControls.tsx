@@ -3,6 +3,7 @@ import { Check, ChevronDown } from 'lucide-react';
 import { LineStyleMode } from '../../types/market';
 
 const WIDTH_OPTIONS = [1, 2, 3, 4];
+const WIDE_WIDTH_OPTIONS = [1, 2, 3, 4, 6, 8];
 
 const STYLE_OPTIONS: { id: LineStyleMode; label: string; dash?: string }[] = [
   { id: 'solid', label: 'Solid' },
@@ -25,7 +26,7 @@ export const StrokeLinePreview: React.FC<{
         x2="34"
         y2="6"
         stroke="currentColor"
-        strokeWidth={Math.min(4.5, Math.max(1, width))}
+        strokeWidth={Math.min(8, Math.max(1, width))}
         strokeDasharray={dash}
         strokeLinecap="round"
       />
@@ -37,6 +38,8 @@ interface WidthPickerProps {
   value: number;
   onChange: (w: number) => void;
   compact?: boolean;
+  showCompactLabel?: boolean;
+  allowWide?: boolean;
   ariaLabel?: string;
 }
 
@@ -44,6 +47,8 @@ export const StrokeWidthPicker: React.FC<WidthPickerProps> = ({
   value,
   onChange,
   compact = false,
+  showCompactLabel = false,
+  allowWide = false,
   ariaLabel = 'Line thickness',
 }) => {
   const [open, setOpen] = useState(false);
@@ -51,13 +56,15 @@ export const StrokeWidthPicker: React.FC<WidthPickerProps> = ({
   const btnRef = useRef<HTMLButtonElement>(null);
   const menuRef = useRef<HTMLDivElement>(null);
 
-  const rounded = Math.max(1, Math.min(4, Math.round(value || 1.5)));
+  const widthOptions = allowWide ? WIDE_WIDTH_OPTIONS : WIDTH_OPTIONS;
+  const maxWidth = allowWide ? 8 : 4;
+  const rounded = Math.max(1, Math.min(maxWidth, Math.round(value || 1.5)));
 
   const updatePos = () => {
     if (!btnRef.current) return;
     const r = btnRef.current.getBoundingClientRect();
     const w = 132;
-    const h = 148;
+    const h = widthOptions.length * 34 + 12;
     const left = Math.max(8, Math.min(window.innerWidth - w - 8, r.left));
     const top = r.bottom + h + 8 <= window.innerHeight ? r.bottom + 5 : Math.max(8, r.top - h - 5);
     setCoords({ top, left });
@@ -111,7 +118,15 @@ export const StrokeWidthPicker: React.FC<WidthPickerProps> = ({
         }`}
       >
         <StrokeLinePreview width={rounded} className={compact ? 'w-5 h-3' : 'w-8 h-3'} />
-        {!compact && <span className="font-mono-num text-[12px] text-[var(--text-secondary)]">{rounded}px</span>}
+        {(!compact || showCompactLabel) && (
+          <span
+            className={`font-mono-num ${
+              compact ? 'text-[11px]' : 'text-[12px]'
+            } text-[var(--text-secondary)]`}
+          >
+            {rounded}px
+          </span>
+        )}
         <ChevronDown className="w-3 h-3 text-[var(--text-muted)] shrink-0" />
       </button>
 
@@ -122,7 +137,7 @@ export const StrokeWidthPicker: React.FC<WidthPickerProps> = ({
           onPointerDown={(e) => e.stopPropagation()}
           className="fixed z-[115] w-[132px] rounded-[var(--radius-md)] glass-menu py-1 select-none"
         >
-          {WIDTH_OPTIONS.map((lw) => {
+          {widthOptions.map((lw) => {
             const active = rounded === lw;
             return (
               <button

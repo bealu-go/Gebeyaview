@@ -8,6 +8,7 @@ import {
   Lock,
   MoreHorizontal,
   Plus,
+  PlusCircle,
   Trash2,
   Unlock,
   X,
@@ -30,7 +31,7 @@ import {
   Timeframe,
 } from '../../types/market';
 import { computeAsianSessions, hexToRgba } from '../../utils/asianSession';
-import { computeVolumeProfile, computeVWAP, precisionFor } from '../../utils/indicators';
+import { computeATR, computeVolumeProfile, computeVWAP, precisionFor } from '../../utils/indicators';
 import {
   computeKeyLevelsAndKillzones,
   computeMarketStructure,
@@ -80,6 +81,8 @@ interface DrawingOverlayCanvasProps {
 const FIB_LEVELS = [0, 0.236, 0.382, 0.5, 0.618, 0.786, 1];
 const FIB_EXT_LEVELS = [0, 0.382, 0.618, 1, 1.618, 2.618];
 const EMOJI_PRESETS = ['🚀', '🎯', '🔥', '⚠️', '💎', '✅', '❌', '👀', '📈', '📉'];
+const TV_CANVAS_FONT =
+  "'Plus Jakarta Sans', -apple-system, BlinkMacSystemFont, 'Trebuchet MS', sans-serif";
 
 function distToSegment(
   px: number,
@@ -237,7 +240,7 @@ function getAnchorPointForHandle(orig: ChartDrawing, handleKey: string): ChartPo
     return null;
   }
   if (orig.type === 'long' || orig.type === 'short') {
-    if (handleKey === 'end') return orig.entry;
+    if (handleKey === 'end' || handleKey === 'tp_r' || handleKey === 'sl_r') return orig.entry;
     return null;
   }
   if (
@@ -394,7 +397,8 @@ function shiftDrawing(d: ChartDrawing, dt: number, dp: number): ChartDrawing {
 function updateDrawingHandle(
   orig: ChartDrawing,
   handleKey: string,
-  pt: ChartPoint
+  pt: ChartPoint,
+  minStepSec = 60
 ): ChartDrawing {
   if ('points' in orig) {
     if (handleKey.startsWith('pt_')) {
@@ -408,10 +412,44 @@ function updateDrawingHandle(
     return orig;
   }
   if (orig.type === 'long' || orig.type === 'short') {
-    if (handleKey === 'entry') return { ...orig, entry: pt };
-    if (handleKey === 'tp') return { ...orig, tpPrice: pt.price };
-    if (handleKey === 'sl') return { ...orig, slPrice: pt.price };
-    if (handleKey === 'end') return { ...orig, endTime: pt.time };
+    const isLong = orig.type === 'long';
+    const minWidth = Math.max(60, minStepSec);
+    if (handleKey === 'entry') {
+      const clampedTime = Math.min(orig.endTime - minWidth, pt.time);
+      const minP = isLong ? orig.slPrice : orig.tpPrice;
+      const maxP = isLong ? orig.tpPrice : orig.slPrice;
+      const clampedPrice = Math.min(maxP, Math.max(minP, pt.price));
+      return { ...orig, entry: { time: clampedTime, price: clampedPrice } };
+    }
+    if (handleKey === 'tp') {
+      const clampedTp = isLong
+        ? Math.max(orig.entry.price, pt.price)
+        : Math.min(orig.entry.price, pt.price);
+      return { ...orig, tpPrice: clampedTp };
+    }
+    if (handleKey === 'tp_r') {
+      const clampedTp = isLong
+        ? Math.max(orig.entry.price, pt.price)
+        : Math.min(orig.entry.price, pt.price);
+      const clampedEnd = Math.max(orig.entry.time + minWidth, pt.time);
+      return { ...orig, tpPrice: clampedTp, endTime: clampedEnd };
+    }
+    if (handleKey === 'sl') {
+      const clampedSl = isLong
+        ? Math.min(orig.entry.price, pt.price)
+        : Math.max(orig.entry.price, pt.price);
+      return { ...orig, slPrice: clampedSl };
+    }
+    if (handleKey === 'sl_r') {
+      const clampedSl = isLong
+        ? Math.min(orig.entry.price, pt.price)
+        : Math.max(orig.entry.price, pt.price);
+      const clampedEnd = Math.max(orig.entry.time + minWidth, pt.time);
+      return { ...orig, slPrice: clampedSl, endTime: clampedEnd };
+    }
+    if (handleKey === 'end') {
+      return { ...orig, endTime: Math.max(orig.entry.time + minWidth, pt.time) };
+    }
     return orig;
   }
   if (
@@ -555,6 +593,7 @@ export const DrawingOverlayCanvas: React.FC<DrawingOverlayCanvasProps> = ({
     drawingFoldersBySymbol,
     pendingOrders,
     positionsHidden,
+    paperBalance,
     updatePosition,
     updatePendingOrder,
     placePendingOrder,
@@ -594,6 +633,12 @@ export const DrawingOverlayCanvas: React.FC<DrawingOverlayCanvasProps> = ({
   } | null>(null);
   const [textValue, setTextValue] = useState('');
   const dragRef = useRef<DragState | null>(null);
+  const posPlaceRef = useRef<{
+    drawing: Extract<ChartDrawing, { type: 'long' | 'short' }>;
+    startX: number;
+    startY: number;
+    dragged: boolean;
+  } | null>(null);
   const tradeDragRef = useRef<{
     kind: 'pos_tp' | 'pos_sl' | 'order_entry' | 'order_tp' | 'order_sl';
     id: string;
@@ -606,6 +651,42 @@ export const DrawingOverlayCanvas: React.FC<DrawingOverlayCanvasProps> = ({
     startY: number;
     isDragging: boolean;
   } | null>(null);
+
+  const createOrderFromPosition = useCallback(
+    (posDrawing: Extract<ChartDrawing, { type: 'long' | 'short' }>) => {
+      const riskUnit = Math.abs(posDrawing.entry.price - posDrawing.slPrice);
+      const acct =
+        posDrawing.accountSize ?? paperBalance ?? chartSettings.paperStartingBalance ?? 10000;
+      const riskPct = posDrawing.riskPct ?? chartSettings.defaultRiskPct ?? 1;
+      const riskDollar = acct * (riskPct / 100);
+      const rawQty =
+        posDrawing.qty && posDrawing.qty > 0
+          ? posDrawing.qty
+          : riskUnit > 0
+          ? riskDollar / riskUnit
+          : 1;
+      const cleanQty = Number(rawQty.toFixed(rawQty < 1 ? 4 : 2)) || 1;
+      placePendingOrder({
+        id: `ord-${Date.now()}`,
+        symbolId,
+        side: posDrawing.type,
+        orderType: 'limit',
+        size: cleanQty,
+        limitPrice: posDrawing.entry.price,
+        tpPrice: posDrawing.tpPrice,
+        slPrice: posDrawing.slPrice,
+        createdAt: Date.now(),
+        status: 'working',
+      });
+    },
+    [
+      paperBalance,
+      chartSettings.paperStartingBalance,
+      chartSettings.defaultRiskPct,
+      placePendingOrder,
+      symbolId,
+    ]
+  );
 
   useEffect(() => {
     setBarMoreOpen(false);
@@ -1088,10 +1169,14 @@ export const DrawingOverlayCanvas: React.FC<DrawingOverlayCanvasProps> = ({
         const yE = priceToY(d.entry.price);
         const yTp = priceToY(d.tpPrice);
         const ySl = priceToY(d.slPrice);
+        const rightX =
+          x1 !== null && x2 !== null ? Math.max(x1 + 32, x2) : x2;
         if (x1 !== null && yE !== null) handles.push({ key: 'entry', x: x1, y: yE });
         if (x1 !== null && yTp !== null) handles.push({ key: 'tp', x: x1, y: yTp });
+        if (rightX !== null && yTp !== null) handles.push({ key: 'tp_r', x: rightX, y: yTp });
         if (x1 !== null && ySl !== null) handles.push({ key: 'sl', x: x1, y: ySl });
-        if (x2 !== null && yE !== null) handles.push({ key: 'end', x: x2, y: yE });
+        if (rightX !== null && ySl !== null) handles.push({ key: 'sl_r', x: rightX, y: ySl });
+        if (rightX !== null && yE !== null) handles.push({ key: 'end', x: rightX, y: yE });
       } else if ('p3' in d) {
         const p3pt = d.p3 ?? d.p2;
         for (const [key, pt] of [
@@ -1369,7 +1454,7 @@ export const DrawingOverlayCanvas: React.FC<DrawingOverlayCanvasProps> = ({
   const drawAlertsPositionsEvents = useCallback(
     (ctx: CanvasRenderingContext2D, plotLeft: number, plotRight: number, h: number) => {
       ctx.save();
-      ctx.font = "600 10px 'JetBrains Mono', monospace";
+      ctx.font = `600 10px ${TV_CANVAS_FONT}`;
 
       // 1. Alert Lines
       if (chartSettings.showAlertLines) {
@@ -1569,7 +1654,7 @@ export const DrawingOverlayCanvas: React.FC<DrawingOverlayCanvasProps> = ({
           ctx.arc(x, h - 18, 7, 0, Math.PI * 2);
           ctx.fill();
           ctx.fillStyle = '#0b0e14';
-          ctx.font = '700 9.5px "JetBrains Mono", monospace';
+          ctx.font = `700 9.5px ${TV_CANVAS_FONT}`;
           ctx.textAlign = 'center';
           ctx.fillText(ev.country.slice(0, 1).toUpperCase(), x, h - 14.5);
           ctx.textAlign = 'left';
@@ -1604,7 +1689,7 @@ export const DrawingOverlayCanvas: React.FC<DrawingOverlayCanvasProps> = ({
       if (!keyLevelsEnabled && !marketStructureEnabled) return;
       ctx.save();
       const prec = candles.length > 0 ? precisionFor(candles[candles.length - 1].close) : 2;
-      ctx.font = "600 10px 'JetBrains Mono', monospace";
+      ctx.font = `600 10px ${TV_CANVAS_FONT}`;
 
       if (keyLevelsEnabled) {
         // Killzone shaded bands
@@ -1743,7 +1828,7 @@ export const DrawingOverlayCanvas: React.FC<DrawingOverlayCanvasProps> = ({
         prefY: number,
         color: string
       ) => {
-        ctx.font = "600 10px 'Inter', system-ui, sans-serif";
+        ctx.font = `600 10px ${TV_CANVAS_FONT}`;
         const boxW = ctx.measureText(text).width + 4;
         const boxH = 13;
         const pos = resolveLabelPos(
@@ -1924,7 +2009,7 @@ export const DrawingOverlayCanvas: React.FC<DrawingOverlayCanvasProps> = ({
         }
 
         // POC, VAH, VAL horizontal reference lines
-        ctx.font = "600 10px 'JetBrains Mono', monospace";
+        ctx.font = `600 10px ${TV_CANVAS_FONT}`;
         if (yPoc !== null && yPoc >= 4 && yPoc <= h - 4) {
           ctx.strokeStyle = '#f59e0b';
           ctx.lineWidth = 1.4;
@@ -2024,7 +2109,7 @@ export const DrawingOverlayCanvas: React.FC<DrawingOverlayCanvasProps> = ({
       const fontWeight = d.bold ? '700' : '500';
       const fontStyle = d.italic ? 'italic' : 'normal';
       const fSize = d.fontSize ?? 11;
-      ctx.font = `${fontStyle} ${fontWeight} ${fSize}px 'JetBrains Mono', monospace`;
+      ctx.font = `${fontStyle} ${fontWeight} ${fSize}px ${TV_CANVAS_FONT}`;
 
       const fillAlpha = ((d.fillVisible === false ? 0 : d.fillOpacity ?? 15) / 100);
 
@@ -3105,6 +3190,7 @@ export const DrawingOverlayCanvas: React.FC<DrawingOverlayCanvasProps> = ({
         }
         drawBadge(x1, y1, d.text, '#1e2534');
       } else if (d.type === 'long' || d.type === 'short') {
+        const isLong = d.type === 'long';
         const x1 = timeToX(d.entry.time);
         const x2 = timeToX(d.endTime);
         const yEntry = priceToY(d.entry.price);
@@ -3114,35 +3200,130 @@ export const DrawingOverlayCanvas: React.FC<DrawingOverlayCanvasProps> = ({
           ctx.restore();
           return;
         }
-        const rx = Math.min(x1, x2);
-        const rw = Math.max(48, Math.abs(x2 - x1));
-        const posAlpha = Math.max(0.08, Math.min(0.65, (d.fillOpacity ?? 20) / 100));
 
+        const rx = Math.min(x1, x2);
+        const rw = Math.max(44, Math.abs(x2 - x1));
+        const posAlpha = Math.max(0.08, Math.min(0.65, (d.fillOpacity ?? 20) / 100));
+        const bullClr = chartSettings.upColor || '#089981';
+        const bearClr = chartSettings.downColor || '#f23645';
+
+        // Profit zone
         const tpTop = Math.min(yEntry, yTp);
         const tpH = Math.abs(yTp - yEntry);
-        ctx.fillStyle = hexToRgba(chartSettings.upColor, posAlpha);
+        ctx.fillStyle = hexToRgba(bullClr, posAlpha);
         ctx.fillRect(rx, tpTop, rw, tpH);
 
+        // Stop zone
         const slTop = Math.min(yEntry, ySl);
         const slH = Math.abs(ySl - yEntry);
-        ctx.fillStyle = hexToRgba(chartSettings.downColor, posAlpha);
+        ctx.fillStyle = hexToRgba(bearClr, posAlpha);
         ctx.fillRect(rx, slTop, rw, slH);
 
+        // Subtle TP / SL horizontal boundary lines (solid TradingView style)
         if (d.borderVisible !== false) {
-          ctx.lineWidth = d.borderWidth ?? 1;
+          ctx.lineWidth = Math.max(1, (d.borderWidth ?? 1));
           ctx.setLineDash([]);
-          ctx.strokeStyle = hexToRgba(chartSettings.upColor, 0.7);
-          ctx.strokeRect(rx, tpTop, rw, tpH);
-          ctx.strokeStyle = hexToRgba(chartSettings.downColor, 0.7);
-          ctx.strokeRect(rx, slTop, rw, slH);
+          ctx.strokeStyle = hexToRgba(bullClr, isSelected ? 0.92 : 0.65);
+          ctx.beginPath();
+          ctx.moveTo(rx, yTp);
+          ctx.lineTo(rx + rw, yTp);
+          ctx.stroke();
+
+          ctx.strokeStyle = hexToRgba(bearClr, isSelected ? 0.92 : 0.65);
+          ctx.beginPath();
+          ctx.moveTo(rx, ySl);
+          ctx.lineTo(rx + rw, ySl);
+          ctx.stroke();
+
+          if (isSelected) {
+            ctx.strokeStyle = hexToRgba(bullClr, 0.35);
+            ctx.strokeRect(rx, tpTop, rw, tpH);
+            ctx.strokeStyle = hexToRgba(bearClr, 0.35);
+            ctx.strokeRect(rx, slTop, rw, slH);
+          }
         }
 
-        ctx.strokeStyle = '#9aa3b5';
-        ctx.lineWidth = 1.25;
+        // Entry level line
+        ctx.strokeStyle = '#787b86';
+        ctx.lineWidth = 1.2;
+        ctx.setLineDash([]);
         ctx.beginPath();
         ctx.moveTo(rx, yEntry);
         ctx.lineTo(rx + rw, yEntry);
         ctx.stroke();
+
+        // Simulate bar-by-bar trade outcome from entry.time to endTime
+        let outcome: 'open' | 'target' | 'stopped' = 'open';
+        let hitTime = d.endTime;
+        let hitPrice = d.entry.price;
+        let hasActiveBars = false;
+
+        if (candles.length > 0) {
+          const lastCandleTime = candles[candles.length - 1].time;
+          for (const c of candles) {
+            if (c.time < d.entry.time || c.time > d.endTime) continue;
+            hasActiveBars = true;
+            if (c.time > d.entry.time) {
+              if (isLong) {
+                if (c.low <= d.slPrice) {
+                  outcome = 'stopped';
+                  hitTime = c.time;
+                  hitPrice = d.slPrice;
+                  break;
+                }
+                if (c.high >= d.tpPrice) {
+                  outcome = 'target';
+                  hitTime = c.time;
+                  hitPrice = d.tpPrice;
+                  break;
+                }
+              } else {
+                if (c.high >= d.slPrice) {
+                  outcome = 'stopped';
+                  hitTime = c.time;
+                  hitPrice = d.slPrice;
+                  break;
+                }
+                if (c.low <= d.tpPrice) {
+                  outcome = 'target';
+                  hitTime = c.time;
+                  hitPrice = d.tpPrice;
+                  break;
+                }
+              }
+            }
+            hitTime = c.time;
+            hitPrice = c.close;
+          }
+          if (hasActiveBars) {
+            const xHitRaw = timeToX(Math.min(hitTime, lastCandleTime));
+            const yHit = priceToY(hitPrice);
+            if (xHitRaw !== null && yHit !== null && xHitRaw > rx + 2) {
+              const xHit = Math.min(rx + rw, xHitRaw);
+              ctx.save();
+              ctx.strokeStyle =
+                outcome === 'stopped'
+                  ? bearClr
+                  : outcome === 'target'
+                  ? bullClr
+                  : (isLong ? hitPrice >= d.entry.price : hitPrice <= d.entry.price)
+                  ? bullClr
+                  : bearClr;
+              ctx.lineWidth = 1.3;
+              ctx.setLineDash([4, 3]);
+              ctx.beginPath();
+              ctx.moveTo(rx, yEntry);
+              ctx.lineTo(xHit, yHit);
+              ctx.stroke();
+              ctx.setLineDash([]);
+              ctx.fillStyle = ctx.strokeStyle;
+              ctx.beginPath();
+              ctx.arc(xHit, yHit, 3, 0, Math.PI * 2);
+              ctx.fill();
+              ctx.restore();
+            }
+          }
+        }
 
         if (d.showStats !== false) {
           const reward = Math.abs(d.tpPrice - d.entry.price);
@@ -3150,24 +3331,78 @@ export const DrawingOverlayCanvas: React.FC<DrawingOverlayCanvasProps> = ({
           const rr = reward / risk;
           const tpPct = d.entry.price ? (reward / d.entry.price) * 100 : 0;
           const slPct = d.entry.price ? (risk / d.entry.price) * 100 : 0;
+          const acct = d.accountSize ?? paperBalance ?? chartSettings.paperStartingBalance ?? 10000;
+          const rPct = d.riskPct ?? chartSettings.defaultRiskPct ?? 1;
+          const riskUsd = acct * (rPct / 100);
+          const qty = d.qty && d.qty > 0 ? d.qty : risk > 0 ? riskUsd / risk : 1;
+          const targetUsd = reward * qty;
+          const stopUsd = risk * qty;
+          const openDiff = hasActiveBars
+            ? isLong
+              ? hitPrice - d.entry.price
+              : d.entry.price - hitPrice
+            : 0;
+          const openUsd = openDiff * qty;
+          const qtyText = qty >= 100 ? qty.toFixed(0) : qty >= 1 ? qty.toFixed(2) : qty.toFixed(4);
+          const amtEnd = acct + (outcome === 'target' ? targetUsd : outcome === 'stopped' ? -stopUsd : openUsd);
 
-          const rrText = `Risk/reward ratio: ${rr.toFixed(2)}`;
-          ctx.font = '600 11px "Plus Jakarta Sans", -apple-system, sans-serif';
-          const tw = ctx.measureText(rrText).width;
-          const pw = tw + 16;
-          const ph = 20;
-          const px = rx + rw / 2 - pw / 2;
-          const py = yEntry - ph / 2;
-          ctx.fillStyle = chartSettings.upColor;
+          // Center Entry / R:R Banner
+          const centerText = d.compactMode
+            ? `R:R ${rr.toFixed(2)} · Qty ${qtyText}`
+            : outcome === 'target'
+            ? `Target Hit: +$${targetUsd.toFixed(2)} · Qty: ${qtyText} · Risk/Reward Ratio: ${rr.toFixed(2)}`
+            : outcome === 'stopped'
+            ? `Stopped: -$${stopUsd.toFixed(2)} · Qty: ${qtyText} · Risk/Reward Ratio: ${rr.toFixed(2)}`
+            : `Open P&L: ${openUsd >= 0 ? '' : '-'}$${Math.abs(openUsd).toFixed(2)}, Qty: ${qtyText}, Risk/Reward Ratio: ${rr.toFixed(2)}`;
+
+          ctx.font = `600 10.5px ${TV_CANVAS_FONT}`;
+          const cTw = ctx.measureText(centerText).width;
+          const cPw = cTw + 14;
+          const cPh = 20;
+          const cPx = Math.max(plotLeft + 4, Math.min(plotRight - cPw - 4, rx + rw / 2 - cPw / 2));
+          const cPy = yEntry - cPh / 2;
+          const centerBg =
+            outcome === 'target'
+              ? bullClr
+              : outcome === 'stopped'
+              ? bearClr
+              : '#2962ff';
+
+          ctx.fillStyle = centerBg;
           ctx.beginPath();
-          ctx.roundRect(px, py, pw, ph, 4);
+          ctx.roundRect(cPx, cPy, cPw, cPh, 3);
           ctx.fill();
           ctx.fillStyle = '#ffffff';
-          ctx.fillText(rrText, px + 8, py + 13.5);
+          ctx.fillText(centerText, cPx + 7, cPy + 13.5);
 
-          if (isSelected && d.showPriceLabels !== false) {
-            drawBadge(rx + 4, yTp + (yTp < yEntry ? 16 : -6), `Target: +${tpPct.toFixed(2)}%`, chartSettings.upColor);
-            drawBadge(rx + 4, ySl + (ySl > yEntry ? -6 : 16), `Stop: -${slPct.toFixed(2)}%`, chartSettings.downColor);
+          // TradingView Target & Stop aligned edge banners (when selected or alwaysShowStats)
+          if ((isSelected || d.alwaysShowStats) && d.showPriceLabels !== false) {
+            const tpBanner = d.compactMode
+              ? `TP +${tpPct.toFixed(2)}% (+$${targetUsd.toFixed(2)})`
+              : `Target: ${reward.toFixed(prec)} (${tpPct.toFixed(2)}%), Amount: $${(acct + targetUsd).toFixed(2)}`;
+            const slBanner = d.compactMode
+              ? `SL -${slPct.toFixed(2)}% (-$${stopUsd.toFixed(2)})`
+              : `Stop: ${risk.toFixed(prec)} (-${slPct.toFixed(2)}%), Amount: $${Math.max(0, acct - stopUsd).toFixed(2)}`;
+
+            const drawBannerPill = (text: string, bg: string, yTop: number) => {
+              const bw = ctx.measureText(text).width + 14;
+              const bh = 19;
+              const bx = Math.max(plotLeft + 4, Math.min(plotRight - bw - 4, rx + rw / 2 - bw / 2));
+              const by = Math.max(4, Math.min(h - bh - 4, yTop));
+              ctx.fillStyle = bg;
+              ctx.beginPath();
+              ctx.roundRect(bx, by, bw, bh, 3);
+              ctx.fill();
+              ctx.fillStyle = '#ffffff';
+              ctx.fillText(text, bx + 7, by + 13);
+            };
+
+            const tpY = isLong ? yTp - 22 : yTp + 3;
+            const slY = isLong ? ySl + 3 : ySl - 22;
+            drawBannerPill(tpBanner, bullClr, tpY);
+            drawBannerPill(slBanner, bearClr, slY);
+          } else if (d.alwaysShowStats === false && !isSelected) {
+            void amtEnd;
           }
         }
       }
@@ -3196,6 +3431,9 @@ export const DrawingOverlayCanvas: React.FC<DrawingOverlayCanvasProps> = ({
       chartSettings.upColor,
       chartSettings.downColor,
       chartSettings.noOverlappingLabels,
+      chartSettings.paperStartingBalance,
+      chartSettings.defaultRiskPct,
+      paperBalance,
       getDrawingHandles,
     ]
   );
@@ -3431,7 +3669,7 @@ export const DrawingOverlayCanvas: React.FC<DrawingOverlayCanvasProps> = ({
           ctx.fillRect(axisX, minY, axisW, maxY - minY);
         }
         // Price scale blue pills
-        ctx.font = '600 10px "JetBrains Mono", monospace';
+        ctx.font = `600 10px ${TV_CANVAS_FONT}`;
         for (const [pyVal, priceVal] of [
           [minY, maxP],
           [maxY, minP],
@@ -3682,6 +3920,21 @@ export const DrawingOverlayCanvas: React.FC<DrawingOverlayCanvasProps> = ({
     };
 
     const computeAngleHud = (x: number, y: number, d: ChartDrawing) => {
+      if (d.type === 'long' || d.type === 'short') {
+        const { candles: curCandles } = latestDragCtxRef.current;
+        const prec = curCandles.length > 0 ? precisionFor(curCandles[curCandles.length - 1].close) : 2;
+        const reward = Math.abs(d.tpPrice - d.entry.price);
+        const risk = Math.abs(d.entry.price - d.slPrice) || 0.0001;
+        const rr = reward / risk;
+        const tpPct = d.entry.price ? (reward / d.entry.price) * 100 : 0;
+        const slPct = d.entry.price ? (risk / d.entry.price) * 100 : 0;
+        setHudInfo({
+          x: x + 14,
+          y: Math.max(12, y - 28),
+          text: `${d.type === 'long' ? 'Long' : 'Short'} · Target: +${reward.toFixed(prec)} (+${tpPct.toFixed(2)}%) · Stop: -${risk.toFixed(prec)} (-${slPct.toFixed(2)}%) · R:R ${rr.toFixed(2)}`,
+        });
+        return;
+      }
       if (
         d.type === 'trendline' ||
         d.type === 'ray' ||
@@ -3742,7 +3995,7 @@ export const DrawingOverlayCanvas: React.FC<DrawingOverlayCanvasProps> = ({
           const constrained = constrainShift(x, y, anchorPt, mode, ctrlKey);
           if (constrained) {
             setModifierBadge(constrained.label);
-            const updated = updateDrawingHandle(drag.orig, drag.handleKey, constrained.pt);
+            const updated = updateDrawingHandle(drag.orig, drag.handleKey, constrained.pt, timeframeSeconds);
             updateFn(updated);
             computeAngleHud(x, y, updated);
             return;
@@ -3755,7 +4008,7 @@ export const DrawingOverlayCanvas: React.FC<DrawingOverlayCanvasProps> = ({
         } else {
           setModifierBadge(null);
         }
-        const updated = updateDrawingHandle(drag.orig, drag.handleKey, pt);
+        const updated = updateDrawingHandle(drag.orig, drag.handleKey, pt, timeframeSeconds);
         updateFn(updated);
         computeAngleHud(x, y, updated);
       } else {
@@ -4413,32 +4666,35 @@ export const DrawingOverlayCanvas: React.FC<DrawingOverlayCanvasProps> = ({
     }
 
     if (drawingTool === 'long' || drawingTool === 'short') {
-      if (draftPoints.length === 0) {
-        setDraftPoints([pt]);
-        setCursorPoint(pt);
-        lastDraftPointerRef.current = { x, y, shiftKey: e.shiftKey, ctrlKey: ctrlHeld };
-      } else {
-        const p1 = draftPoints[0];
-        const isLong = drawingTool === 'long';
-        const diff = Math.abs(pt.price - p1.price) || p1.price * 0.005;
-        const tpPrice = isLong ? p1.price + diff : p1.price - diff;
-        const slPrice = isLong ? p1.price - diff * 0.5 : p1.price + diff * 0.5;
-        const createdId = `${drawingTool}-${Date.now()}`;
-        onAddDrawing({
-          id: createdId,
-          type: drawingTool,
-          entry: p1,
-          endTime: pt.time === p1.time ? p1.time + timeframeSeconds * 12 : pt.time,
-          tpPrice,
-          slPrice,
-          color: isLong ? chartSettings.upColor : chartSettings.downColor,
-          createdInterval: timeframe,
-        });
-        setDraftPoints([]);
-        setModifierBadge(null);
-        setSelectedDrawingId(createdId);
-        finishPlacement();
-      }
+      const isLong = drawingTool === 'long';
+      const atrList = candles.length >= 15 ? computeATR(candles, 14) : [];
+      const latestAtr = atrList.length > 0 ? atrList[atrList.length - 1].value : 0;
+      const riskStep = Math.max(latestAtr * 1.4, pt.price * 0.0045);
+      const tpPrice = isLong ? pt.price + riskStep * 2 : pt.price - riskStep * 2;
+      const slPrice = isLong ? pt.price - riskStep : pt.price + riskStep;
+      const createdId = `${drawingTool}-${Date.now()}`;
+      const createdDrawing: Extract<ChartDrawing, { type: 'long' | 'short' }> = {
+        id: createdId,
+        type: drawingTool,
+        entry: pt,
+        endTime: pt.time + timeframeSeconds * 16,
+        tpPrice,
+        slPrice,
+        color: isLong ? chartSettings.upColor : chartSettings.downColor,
+        accountSize: paperBalance ?? chartSettings.paperStartingBalance,
+        riskPct: chartSettings.defaultRiskPct,
+        createdInterval: timeframe,
+      };
+      onAddDrawing(createdDrawing);
+      setDraftPoints([]);
+      setModifierBadge(null);
+      setSelectedDrawingId(createdId);
+      posPlaceRef.current = {
+        drawing: createdDrawing,
+        startX: x,
+        startY: y,
+        dragged: false,
+      };
       return;
     }
 
@@ -4482,6 +4738,48 @@ export const DrawingOverlayCanvas: React.FC<DrawingOverlayCanvasProps> = ({
     const pt = resolveDraftPoint(x, y, e.shiftKey, ctrlHeld);
     if (!pt) return;
 
+    if (posPlaceRef.current) {
+      const pp = posPlaceRef.current;
+      if (!pp.dragged && Math.hypot(x - pp.startX, y - pp.startY) > 8) {
+        pp.dragged = true;
+      }
+      if (pp.dragged) {
+        const isLong = pp.drawing.type === 'long';
+        const nextEnd = Math.max(pp.drawing.entry.time + timeframeSeconds * 2, pt.time);
+        const deltaP = Math.abs(pt.price - pp.drawing.entry.price);
+        const nextTp =
+          deltaP > pp.drawing.entry.price * 0.0005
+            ? isLong
+              ? Math.max(pp.drawing.entry.price + deltaP, pt.price)
+              : Math.min(pp.drawing.entry.price - deltaP, pt.price)
+            : pp.drawing.tpPrice;
+        const nextRisk = Math.abs(nextTp - pp.drawing.entry.price) * 0.5;
+        const nextSl =
+          nextRisk > 0
+            ? isLong
+              ? pp.drawing.entry.price - nextRisk
+              : pp.drawing.entry.price + nextRisk
+            : pp.drawing.slPrice;
+        const updated = {
+          ...pp.drawing,
+          endTime: nextEnd,
+          tpPrice: nextTp,
+          slPrice: nextSl,
+        };
+        pp.drawing = updated;
+        onUpdateDrawing(updated);
+        const prec = candles.length > 0 ? precisionFor(candles[candles.length - 1].close) : 2;
+        const reward = Math.abs(nextTp - updated.entry.price);
+        const risk = Math.abs(updated.entry.price - nextSl) || 0.0001;
+        setHudInfo({
+          x: x + 14,
+          y: Math.max(12, y - 28),
+          text: `${isLong ? 'Long' : 'Short'} · TP +${reward.toFixed(prec)} · SL -${risk.toFixed(prec)} · R:R ${(reward / risk).toFixed(2)}`,
+        });
+      }
+      return;
+    }
+
     if (isBrushing && (drawingTool === 'brush' || drawingTool === 'highlighter')) {
       setBrushPoints((prev) => [...prev, pt]);
       return;
@@ -4509,6 +4807,11 @@ export const DrawingOverlayCanvas: React.FC<DrawingOverlayCanvasProps> = ({
 
   const handlePointerUp = () => {
     setHudInfo(null);
+    if (posPlaceRef.current) {
+      posPlaceRef.current = null;
+      finishPlacement();
+      return;
+    }
     if (isBrushing && (drawingTool === 'brush' || drawingTool === 'highlighter')) {
       setIsBrushing(false);
       if (brushPoints.length > 1) {
@@ -4560,6 +4863,8 @@ export const DrawingOverlayCanvas: React.FC<DrawingOverlayCanvasProps> = ({
   const hintMessage =
     drawingTool === 'eraser'
       ? 'Click any drawing to erase'
+      : drawingTool === 'long' || drawingTool === 'short'
+      ? `Click chart to place ${drawingTool === 'long' ? 'Long' : 'Short'} Position (or drag to size TP/SL)`
       : isPolyTool(drawingTool)
       ? `Click points (${draftPoints.length}) · Hold Shift: 0°/45°/90° · Press Enter or Finish`
       : isThreePointTool(drawingTool)
@@ -4859,7 +5164,21 @@ export const DrawingOverlayCanvas: React.FC<DrawingOverlayCanvasProps> = ({
             </svg>
           </button>
 
-          {/* Add Alert at Drawing Price (Clock + Plus icon matching screenshot) */}
+          {/* Create Limit Order directly from Long/Short Position tool */}
+          {(selectedDrawing.type === 'long' || selectedDrawing.type === 'short') && (
+            <button
+              type="button"
+              title="Create Limit Order from position"
+              aria-label="Create Limit Order"
+              onClick={() => createOrderFromPosition(selectedDrawing)}
+              className="h-7 px-2 rounded-[6px] flex items-center gap-1 text-[11.5px] font-medium text-[var(--color-accent)] hover:bg-[var(--color-accent-soft)] cursor-pointer transition-colors whitespace-nowrap"
+            >
+              <PlusCircle className="w-3.5 h-3.5" />
+              <span className="hidden sm:inline">Create Order</span>
+            </button>
+          )}
+
+          {/* Add Alert at Drawing Price (Clock + Plus icon) */}
           {onQuickAlertAtPrice && (
             <button
               type="button"
@@ -5105,6 +5424,16 @@ export const DrawingOverlayCanvas: React.FC<DrawingOverlayCanvasProps> = ({
           drawing={contextMenu.drawing}
           onClose={() => setContextMenu(null)}
           onOpenSettings={() => setObjectModalId(contextMenu.drawing.id)}
+          onCreateOrder={
+            contextMenu.drawing.type === 'long' || contextMenu.drawing.type === 'short'
+              ? () => {
+                  const d = contextMenu.drawing;
+                  if (d.type === 'long' || d.type === 'short') {
+                    createOrderFromPosition(d);
+                  }
+                }
+              : undefined
+          }
           onToggleLock={() =>
             onUpdateDrawing({
               ...contextMenu.drawing,

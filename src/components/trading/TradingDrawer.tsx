@@ -3,6 +3,7 @@ import {
   ArrowLeftRight,
   ChevronDown,
   Download,
+  Pencil,
   Plus,
   RotateCcw,
   Trash2,
@@ -41,6 +42,7 @@ export const TradingDrawer: React.FC<TradingDrawerProps> = ({
     closePosition,
     reversePosition,
     cancelPendingOrder,
+    updatePendingOrder,
     fillPendingOrder,
     updateTradeJournal,
     resetPaperAccount,
@@ -51,6 +53,14 @@ export const TradingDrawer: React.FC<TradingDrawerProps> = ({
   const [editingNoteId, setEditingNoteId] = useState<string | null>(null);
   const [noteDraft, setNoteDraft] = useState('');
   const [tagDraft, setTagDraft] = useState('');
+  const [editingOrderId, setEditingOrderId] = useState<string | null>(null);
+  const [orderDraft, setOrderDraft] = useState<{
+    limitPrice: string;
+    stopPrice: string;
+    size: string;
+    slPrice: string;
+    tpPrice: string;
+  }>({ limitPrice: '', stopPrice: '', size: '', slPrice: '', tpPrice: '' });
 
   const unrealizedTotal = useMemo(() => {
     let sum = 0;
@@ -73,13 +83,21 @@ export const TradingDrawer: React.FC<TradingDrawerProps> = ({
         profitFactor: 0,
         expectancy: 0,
         maxDrawdown: 0,
+        avgWin: 0,
+        avgLoss: 0,
+        bestTrade: 0,
+        worstTrade: 0,
         netPnl: paperBalance - startBal,
+        startBal,
         curve: [startBal],
       };
     }
     let wins = 0;
+    let losses = 0;
     let grossProfit = 0;
     let grossLoss = 0;
+    let bestTrade = -Infinity;
+    let worstTrade = Infinity;
     const chronological = [...closedTrades].reverse();
     let running = startBal;
     let peak = startBal;
@@ -87,10 +105,13 @@ export const TradingDrawer: React.FC<TradingDrawerProps> = ({
     const curve = [startBal];
 
     for (const t of chronological) {
+      if (t.realizedPnl > bestTrade) bestTrade = t.realizedPnl;
+      if (t.realizedPnl < worstTrade) worstTrade = t.realizedPnl;
       if (t.realizedPnl > 0) {
         wins++;
         grossProfit += t.realizedPnl;
       } else if (t.realizedPnl < 0) {
+        losses++;
         grossLoss += Math.abs(t.realizedPnl);
       }
       running += t.realizedPnl;
@@ -109,7 +130,12 @@ export const TradingDrawer: React.FC<TradingDrawerProps> = ({
       profitFactor,
       expectancy,
       maxDrawdown: maxDd,
+      avgWin: wins > 0 ? grossProfit / wins : 0,
+      avgLoss: losses > 0 ? grossLoss / losses : 0,
+      bestTrade: Number.isFinite(bestTrade) ? bestTrade : 0,
+      worstTrade: Number.isFinite(worstTrade) ? worstTrade : 0,
       netPnl,
+      startBal,
       curve,
     };
   }, [closedTrades, paperBalance, chartSettings.paperStartingBalance]);
@@ -140,7 +166,7 @@ export const TradingDrawer: React.FC<TradingDrawerProps> = ({
   };
 
   return (
-    <div className="h-[230px] sm:h-[250px] border-t border-[var(--border-subtle)] bg-[var(--bg-surface)] flex flex-col shrink-0 select-none">
+    <div className="h-[230px] sm:h-[250px] border-t border-[var(--border-subtle)] bg-[var(--bg-surface)] flex flex-col shrink-0 select-none tv-animate-drawer-bottom">
       {/* Header Tabs & Account Summary */}
       <div className="h-9 px-3 border-b border-[var(--border-subtle)] flex items-center justify-between gap-2 overflow-x-auto no-scrollbar shrink-0">
         <div className="flex items-center gap-1">
@@ -334,6 +360,7 @@ export const TradingDrawer: React.FC<TradingDrawerProps> = ({
                 {pendingOrders.map((ord) => {
                   const inst = getInstrumentById(ord.symbolId);
                   const px = ord.limitPrice ?? ord.stopPrice ?? 0;
+                  const isEditing = editingOrderId === ord.id;
                   return (
                     <tr key={ord.id} className="hover:bg-[var(--bg-hover)]/55">
                       <td className="py-1.5 px-3 font-sans font-semibold">
@@ -350,33 +377,177 @@ export const TradingDrawer: React.FC<TradingDrawerProps> = ({
                           ord.side === 'long' ? 'text-[var(--color-bull)]' : 'text-[var(--color-bear)]'
                         }`}
                       >
-                        {ord.side} {ord.orderType.replace('_', ' ')}
+                        <span>
+                          {ord.side} {ord.orderType.replace('_', ' ')}
+                        </span>
+                        {ord.stopTriggered && (
+                          <span className="ml-1.5 px-1.5 py-0.5 rounded bg-amber-500/20 text-amber-400 text-[10px]">
+                            TRIGGERED
+                          </span>
+                        )}
                       </td>
-                      <td className="py-1.5 px-2 text-right">{ord.size}</td>
-                      <td className="py-1.5 px-2 text-right">{formatPrice(px)}</td>
+                      <td className="py-1.5 px-2 text-right">
+                        {isEditing ? (
+                          <input
+                            type="number"
+                            step="any"
+                            min="0.0001"
+                            value={orderDraft.size}
+                            onChange={(e) => setOrderDraft((d) => ({ ...d, size: e.target.value }))}
+                            className="w-16 h-6 px-1.5 text-right rounded bg-[var(--bg-input)] border border-[var(--border-default)] text-[11px]"
+                          />
+                        ) : (
+                          ord.size
+                        )}
+                      </td>
+                      <td className="py-1.5 px-2 text-right">
+                        {isEditing ? (
+                          <div className="inline-flex items-center gap-1 justify-end">
+                            {(ord.orderType === 'stop' || ord.orderType === 'stop_limit') && (
+                              <input
+                                type="number"
+                                step="any"
+                                title="Stop Price"
+                                placeholder="Stop"
+                                value={orderDraft.stopPrice}
+                                onChange={(e) => setOrderDraft((d) => ({ ...d, stopPrice: e.target.value }))}
+                                className="w-20 h-6 px-1.5 text-right rounded bg-[var(--bg-input)] border border-[var(--border-default)] text-[11px]"
+                              />
+                            )}
+                            {(ord.orderType === 'limit' || ord.orderType === 'stop_limit') && (
+                              <input
+                                type="number"
+                                step="any"
+                                title="Limit Price"
+                                placeholder="Limit"
+                                value={orderDraft.limitPrice}
+                                onChange={(e) => setOrderDraft((d) => ({ ...d, limitPrice: e.target.value }))}
+                                className="w-20 h-6 px-1.5 text-right rounded bg-[var(--bg-input)] border border-[var(--border-default)] text-[11px]"
+                              />
+                            )}
+                          </div>
+                        ) : ord.orderType === 'stop_limit' && ord.stopPrice !== undefined && ord.limitPrice !== undefined ? (
+                          <span>
+                            {formatPrice(ord.stopPrice)} → {formatPrice(ord.limitPrice)}
+                          </span>
+                        ) : (
+                          formatPrice(px)
+                        )}
+                      </td>
                       <td className="py-1.5 px-2 text-right text-[11px] text-[var(--text-secondary)]">
-                        {ord.slPrice ? formatPrice(ord.slPrice) : '—'} / {ord.tpPrice ? formatPrice(ord.tpPrice) : '—'}
+                        {isEditing ? (
+                          <div className="inline-flex items-center gap-1 justify-end">
+                            <input
+                              type="number"
+                              step="any"
+                              placeholder="SL"
+                              value={orderDraft.slPrice}
+                              onChange={(e) => setOrderDraft((d) => ({ ...d, slPrice: e.target.value }))}
+                              className="w-16 h-6 px-1 text-right rounded bg-[var(--bg-input)] border border-[var(--border-default)] text-[11px]"
+                            />
+                            <input
+                              type="number"
+                              step="any"
+                              placeholder="TP"
+                              value={orderDraft.tpPrice}
+                              onChange={(e) => setOrderDraft((d) => ({ ...d, tpPrice: e.target.value }))}
+                              className="w-16 h-6 px-1 text-right rounded bg-[var(--bg-input)] border border-[var(--border-default)] text-[11px]"
+                            />
+                          </div>
+                        ) : (
+                          <>
+                            {ord.slPrice ? formatPrice(ord.slPrice) : '—'} /{' '}
+                            {ord.tpPrice ? formatPrice(ord.tpPrice) : '—'}
+                          </>
+                        )}
                       </td>
                       <td className="py-1.5 px-3 text-right">
-                        <div className="inline-flex items-center gap-1.5 font-sans">
-                          <button
-                            type="button"
-                            onClick={() => {
-                              fillPendingOrder(ord.id, px);
-                              if (chartSettings.executionSounds) playTerminalBeep('trade');
-                            }}
-                            className="px-2 py-0.5 rounded bg-[var(--color-accent-soft)] text-[var(--color-accent)] text-[11px] font-medium cursor-pointer"
-                          >
-                            Fill Now
-                          </button>
-                          <button
-                            type="button"
-                            title="Cancel order"
-                            onClick={() => cancelPendingOrder(ord.id)}
-                            className="p-1 rounded hover:bg-[var(--color-bear-soft)] text-[var(--text-muted)] hover:text-[var(--color-bear)] cursor-pointer"
-                          >
-                            <Trash2 className="w-3.5 h-3.5" />
-                          </button>
+                        <div className="inline-flex items-center gap-1 font-sans">
+                          {isEditing ? (
+                            <>
+                              <button
+                                type="button"
+                                onClick={() => {
+                                  const nextSize = Number(orderDraft.size);
+                                  const nextLimit = orderDraft.limitPrice.trim()
+                                    ? Number(orderDraft.limitPrice)
+                                    : undefined;
+                                  const nextStop = orderDraft.stopPrice.trim()
+                                    ? Number(orderDraft.stopPrice)
+                                    : undefined;
+                                  const nextSl = orderDraft.slPrice.trim()
+                                    ? Number(orderDraft.slPrice)
+                                    : undefined;
+                                  const nextTp = orderDraft.tpPrice.trim()
+                                    ? Number(orderDraft.tpPrice)
+                                    : undefined;
+                                  updatePendingOrder(ord.id, {
+                                    ...(Number.isFinite(nextSize) && nextSize > 0
+                                      ? { size: nextSize }
+                                      : {}),
+                                    ...(nextLimit !== undefined && Number.isFinite(nextLimit)
+                                      ? { limitPrice: nextLimit }
+                                      : {}),
+                                    ...(nextStop !== undefined && Number.isFinite(nextStop)
+                                      ? { stopPrice: nextStop, stopTriggered: false }
+                                      : {}),
+                                    slPrice: nextSl && Number.isFinite(nextSl) ? nextSl : undefined,
+                                    tpPrice: nextTp && Number.isFinite(nextTp) ? nextTp : undefined,
+                                  });
+                                  setEditingOrderId(null);
+                                  onNotify?.(`Updated working order for ${inst.symbol}`);
+                                }}
+                                className="px-2 py-0.5 rounded bg-[var(--color-accent)] text-white text-[11px] font-medium cursor-pointer"
+                              >
+                                Save
+                              </button>
+                              <button
+                                type="button"
+                                onClick={() => setEditingOrderId(null)}
+                                className="px-1.5 py-0.5 rounded bg-[var(--bg-elevated)] text-[var(--text-secondary)] text-[11px] cursor-pointer"
+                              >
+                                Cancel
+                              </button>
+                            </>
+                          ) : (
+                            <>
+                              <button
+                                type="button"
+                                title="Edit order"
+                                onClick={() => {
+                                  setEditingOrderId(ord.id);
+                                  setOrderDraft({
+                                    limitPrice: ord.limitPrice !== undefined ? String(ord.limitPrice) : '',
+                                    stopPrice: ord.stopPrice !== undefined ? String(ord.stopPrice) : '',
+                                    size: String(ord.size),
+                                    slPrice: ord.slPrice !== undefined ? String(ord.slPrice) : '',
+                                    tpPrice: ord.tpPrice !== undefined ? String(ord.tpPrice) : '',
+                                  });
+                                }}
+                                className="p-1 rounded hover:bg-[var(--bg-elevated)] text-[var(--text-muted)] hover:text-[var(--text-primary)] cursor-pointer"
+                              >
+                                <Pencil className="w-3.5 h-3.5" />
+                              </button>
+                              <button
+                                type="button"
+                                onClick={() => {
+                                  fillPendingOrder(ord.id, px);
+                                  if (chartSettings.executionSounds) playTerminalBeep('trade');
+                                }}
+                                className="px-2 py-0.5 rounded bg-[var(--color-accent-soft)] text-[var(--color-accent)] text-[11px] font-medium cursor-pointer"
+                              >
+                                Fill Now
+                              </button>
+                              <button
+                                type="button"
+                                title="Cancel order"
+                                onClick={() => cancelPendingOrder(ord.id)}
+                                className="p-1 rounded hover:bg-[var(--color-bear-soft)] text-[var(--text-muted)] hover:text-[var(--color-bear)] cursor-pointer"
+                              >
+                                <Trash2 className="w-3.5 h-3.5" />
+                              </button>
+                            </>
+                          )}
                         </div>
                       </td>
                     </tr>
@@ -511,38 +682,58 @@ export const TradingDrawer: React.FC<TradingDrawerProps> = ({
 
         {tab === 'analytics' && (
           <div className="p-3 grid grid-cols-1 md:grid-cols-12 gap-3 items-stretch h-full">
-            <div className="md:col-span-5 grid grid-cols-2 sm:grid-cols-3 md:grid-cols-2 gap-2">
-              <div className="p-2.5 rounded-[var(--radius-sm)] bg-[var(--bg-elevated)]/60 border border-[var(--border-subtle)]">
-                <div className="text-[11px] text-[var(--text-muted)]">Win Rate</div>
-                <div className="text-[15px] font-mono-num font-semibold text-[var(--text-primary)]">
+            <div className="md:col-span-6 grid grid-cols-2 sm:grid-cols-3 gap-2">
+              <div className="p-2 rounded-[var(--radius-sm)] bg-[var(--bg-elevated)]/60 border border-[var(--border-subtle)]">
+                <div className="text-[10.5px] text-[var(--text-muted)]">Win Rate</div>
+                <div className="text-[14px] font-mono-num font-semibold text-[var(--text-primary)]">
                   {analytics.winRate.toFixed(1)}%
                 </div>
               </div>
-              <div className="p-2.5 rounded-[var(--radius-sm)] bg-[var(--bg-elevated)]/60 border border-[var(--border-subtle)]">
-                <div className="text-[11px] text-[var(--text-muted)]">Profit Factor</div>
-                <div className="text-[15px] font-mono-num font-semibold text-[var(--text-primary)]">
+              <div className="p-2 rounded-[var(--radius-sm)] bg-[var(--bg-elevated)]/60 border border-[var(--border-subtle)]">
+                <div className="text-[10.5px] text-[var(--text-muted)]">Profit Factor</div>
+                <div className="text-[14px] font-mono-num font-semibold text-[var(--text-primary)]">
                   {analytics.profitFactor >= 99 ? '∞' : analytics.profitFactor.toFixed(2)}
                 </div>
               </div>
-              <div className="p-2.5 rounded-[var(--radius-sm)] bg-[var(--bg-elevated)]/60 border border-[var(--border-subtle)]">
-                <div className="text-[11px] text-[var(--text-muted)]">Expectancy / Trade</div>
+              <div className="p-2 rounded-[var(--radius-sm)] bg-[var(--bg-elevated)]/60 border border-[var(--border-subtle)]">
+                <div className="text-[10.5px] text-[var(--text-muted)]">Expectancy / Trade</div>
                 <div
-                  className={`text-[15px] font-mono-num font-semibold ${
+                  className={`text-[14px] font-mono-num font-semibold ${
                     analytics.expectancy >= 0 ? 'text-[var(--color-bull)]' : 'text-[var(--color-bear)]'
                   }`}
                 >
                   {analytics.expectancy >= 0 ? '+' : ''}${analytics.expectancy.toFixed(2)}
                 </div>
               </div>
-              <div className="p-2.5 rounded-[var(--radius-sm)] bg-[var(--bg-elevated)]/60 border border-[var(--border-subtle)]">
-                <div className="text-[11px] text-[var(--text-muted)]">Max Drawdown</div>
-                <div className="text-[15px] font-mono-num font-semibold text-[var(--color-bear)]">
+              <div className="p-2 rounded-[var(--radius-sm)] bg-[var(--bg-elevated)]/60 border border-[var(--border-subtle)]">
+                <div className="text-[10.5px] text-[var(--text-muted)]">Max Drawdown</div>
+                <div className="text-[14px] font-mono-num font-semibold text-[var(--color-bear)]">
                   {analytics.maxDrawdown.toFixed(2)}%
+                </div>
+              </div>
+              <div className="p-2 rounded-[var(--radius-sm)] bg-[var(--bg-elevated)]/60 border border-[var(--border-subtle)]">
+                <div className="text-[10.5px] text-[var(--text-muted)]">Avg Win / Loss</div>
+                <div className="text-[12.5px] font-mono-num font-semibold">
+                  <span className="text-[var(--color-bull)]">+${analytics.avgWin.toFixed(2)}</span>
+                  <span className="text-[var(--text-muted)]"> / </span>
+                  <span className="text-[var(--color-bear)]">-${analytics.avgLoss.toFixed(2)}</span>
+                </div>
+              </div>
+              <div className="p-2 rounded-[var(--radius-sm)] bg-[var(--bg-elevated)]/60 border border-[var(--border-subtle)]">
+                <div className="text-[10.5px] text-[var(--text-muted)]">Best / Worst Trade</div>
+                <div className="text-[12.5px] font-mono-num font-semibold">
+                  <span className="text-[var(--color-bull)]">
+                    {analytics.bestTrade >= 0 ? '+' : ''}${analytics.bestTrade.toFixed(2)}
+                  </span>
+                  <span className="text-[var(--text-muted)]"> / </span>
+                  <span className="text-[var(--color-bear)]">
+                    ${analytics.worstTrade.toFixed(2)}
+                  </span>
                 </div>
               </div>
             </div>
 
-            <div className="md:col-span-7 p-2.5 rounded-[var(--radius-sm)] bg-[var(--bg-elevated)]/40 border border-[var(--border-subtle)] flex flex-col">
+            <div className="md:col-span-6 p-2.5 rounded-[var(--radius-sm)] bg-[var(--bg-elevated)]/40 border border-[var(--border-subtle)] flex flex-col">
               <div className="flex items-center justify-between text-[11px] mb-1">
                 <span className="text-[var(--text-muted)]">Account Equity Curve ({closedTrades.length} trades)</span>
                 <span
@@ -556,11 +747,12 @@ export const TradingDrawer: React.FC<TradingDrawerProps> = ({
               <div className="flex-1 min-h-[90px] flex items-center">
                 {(() => {
                   const pts = analytics.curve;
-                  const minV = Math.min(...pts);
-                  const maxV = Math.max(...pts);
+                  const minV = Math.min(...pts, analytics.startBal);
+                  const maxV = Math.max(...pts, analytics.startBal);
                   const span = maxV - minV || 1;
                   const W = 400;
                   const H = 96;
+                  const baseY = H - 8 - ((analytics.startBal - minV) / span) * (H - 16);
                   const coords = pts.map((v, idx) => {
                     const x = pts.length <= 1 ? W : (idx / (pts.length - 1)) * (W - 12) + 6;
                     const y = H - 8 - ((v - minV) / span) * (H - 16);
@@ -570,6 +762,15 @@ export const TradingDrawer: React.FC<TradingDrawerProps> = ({
                     analytics.netPnl >= 0 ? 'var(--color-bull)' : 'var(--color-bear)';
                   return (
                     <svg viewBox={`0 0 ${W} ${H}`} className="w-full h-full overflow-visible">
+                      <line
+                        x1="6"
+                        y1={baseY.toFixed(1)}
+                        x2={W - 6}
+                        y2={baseY.toFixed(1)}
+                        stroke="var(--border-strong)"
+                        strokeWidth="1"
+                        strokeDasharray="3 3"
+                      />
                       <polyline
                         fill="none"
                         stroke={lineColor}

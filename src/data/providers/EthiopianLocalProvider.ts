@@ -74,11 +74,17 @@ export class EthiopianLocalProvider implements MarketDataProvider {
   readonly id = 'ethiopia-local';
   private latestCandles = new Map<string, Candle>();
 
+  private cacheKey(instrumentId: string, tf: Timeframe): string {
+    return `${instrumentId}:${tf}`;
+  }
+
   async fetchCandles(opts: CandleRequestOptions): Promise<Candle[]> {
     const count = opts.lowBandwidth ? 160 : 320;
     const list = generateSyntheticCandles(opts.instrument, opts.timeframe, count);
     if (list.length > 0) {
-      this.latestCandles.set(opts.instrument.id, { ...list[list.length - 1] });
+      this.latestCandles.set(this.cacheKey(opts.instrument.id, opts.timeframe), {
+        ...list[list.length - 1],
+      });
     }
     return list;
   }
@@ -91,9 +97,17 @@ export class EthiopianLocalProvider implements MarketDataProvider {
     onStatus('reference');
     const step = timeframeSeconds(opts.timeframe);
     const intervalMs = opts.lowBandwidth ? 8000 : 2800;
+    const key = this.cacheKey(opts.instrument.id, opts.timeframe);
+
+    if (!this.latestCandles.has(key)) {
+      const seed = generateSyntheticCandles(opts.instrument, opts.timeframe, 2);
+      if (seed.length > 0) {
+        this.latestCandles.set(key, { ...seed[seed.length - 1] });
+      }
+    }
 
     const timer = window.setInterval(() => {
-      const existing = this.latestCandles.get(opts.instrument.id);
+      const existing = this.latestCandles.get(key);
       if (!existing) return;
 
       const nowAligned = Math.floor(Math.floor(Date.now() / 1000) / step) * step;
@@ -119,7 +133,7 @@ export class EthiopianLocalProvider implements MarketDataProvider {
           volume: existing.volume + Math.random() * 140,
         };
       }
-      this.latestCandles.set(opts.instrument.id, updated);
+      this.latestCandles.set(key, updated);
       onCandle(updated);
     }, intervalMs);
 
@@ -196,7 +210,16 @@ export class EthiopianLocalProvider implements MarketDataProvider {
   }
 
   async fetchOrderBook(instrument: Instrument): Promise<OrderBookSnapshot> {
-    const mid = this.latestCandles.get(instrument.id)?.close ?? instrument.referencePrice ?? 100;
+    let cachedMid: number | undefined = this.latestCandles.get(`${instrument.id}:15m`)?.close;
+    if (cachedMid === undefined) {
+      for (const [k, c] of this.latestCandles.entries()) {
+        if (k.startsWith(`${instrument.id}:`)) {
+          cachedMid = c.close;
+          break;
+        }
+      }
+    }
+    const mid = cachedMid ?? instrument.referencePrice ?? 100;
     const step = mid * 0.001;
     const bids: OrderBookLevel[] = [];
     const asks: OrderBookLevel[] = [];

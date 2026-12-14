@@ -136,6 +136,8 @@ export const TopBar: React.FC<TopBarProps> = ({
     applyIndicatorTemplate,
     drawingsBySymbol,
     redoBySymbol,
+    undoStackBySymbol,
+    redoStackBySymbol,
     undoLastDrawing,
     redoLastDrawing,
     watchlistOpen,
@@ -178,8 +180,12 @@ export const TopBar: React.FC<TopBarProps> = ({
     };
   }, []);
 
-  const canUndo = (drawingsBySymbol[activeInstrument.id] ?? []).length > 0;
-  const canRedo = (redoBySymbol[activeInstrument.id] ?? []).length > 0;
+  const canUndo =
+    (undoStackBySymbol[activeInstrument.id] ?? []).length > 0 ||
+    (drawingsBySymbol[activeInstrument.id] ?? []).length > 0;
+  const canRedo =
+    (redoStackBySymbol[activeInstrument.id] ?? []).length > 0 ||
+    (redoBySymbol[activeInstrument.id] ?? []).length > 0;
   const activeIndicatorsCount = Object.values(indicators).filter(Boolean).length;
 
   const chartTypes: { id: ChartType; label: string; icon: React.ReactNode }[] = [

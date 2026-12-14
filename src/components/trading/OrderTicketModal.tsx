@@ -55,6 +55,7 @@ export const OrderTicketModal: React.FC<OrderTicketModalProps> = ({
   const [riskUsdInput, setRiskUsdInput] = useState(() =>
     ((paperBalance * (chartSettings.defaultRiskPct ?? 1)) / 100).toFixed(2)
   );
+  const [errorMsg, setErrorMsg] = useState<string | null>(null);
 
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
@@ -101,10 +102,11 @@ export const OrderTicketModal: React.FC<OrderTicketModalProps> = ({
 
   const handleSubmit = (e: React.FormEvent) => {
     e.preventDefault();
+    setErrorMsg(null);
     if (!Number.isFinite(effectiveEntry) || effectiveEntry <= 0) return;
 
     if (orderType === 'market') {
-      addPosition({
+      const res = addPosition({
         id: `pos-${Date.now()}`,
         symbolId: instrument.id,
         side,
@@ -114,6 +116,12 @@ export const OrderTicketModal: React.FC<OrderTicketModalProps> = ({
         slPrice: parsedSl,
         openedAt: Date.now(),
       });
+      if (!res.ok) {
+        const msg = res.error ?? 'Insufficient buying power.';
+        setErrorMsg(msg);
+        onNotify?.(msg);
+        return;
+      }
       if (chartSettings.executionSounds) playTerminalBeep('trade');
       onNotify?.(
         `Filled ${side === 'long' ? 'BUY' : 'SELL'} ${computedSize} ${instrument.symbol} @ ${lastPrice.toFixed(prec)}`
@@ -126,7 +134,7 @@ export const OrderTicketModal: React.FC<OrderTicketModalProps> = ({
           : orderType === 'stop_limit'
           ? Number(stopTriggerInput) || effectiveEntry
           : undefined;
-      placePendingOrder({
+      const res = placePendingOrder({
         id: `ord-${Date.now()}`,
         symbolId: instrument.id,
         side,
@@ -139,6 +147,12 @@ export const OrderTicketModal: React.FC<OrderTicketModalProps> = ({
         createdAt: Date.now(),
         status: 'working',
       });
+      if (!res.ok) {
+        const msg = res.error ?? 'Insufficient buying power.';
+        setErrorMsg(msg);
+        onNotify?.(msg);
+        return;
+      }
       onNotify?.(
         `Placed ${side === 'long' ? 'BUY' : 'SELL'} ${orderType.toUpperCase()} ${computedSize} ${instrument.symbol} @ ${effectiveEntry.toFixed(prec)}`
       );
@@ -396,6 +410,12 @@ export const OrderTicketModal: React.FC<OrderTicketModalProps> = ({
               ${notional.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
             </span>
           </div>
+
+          {errorMsg && (
+            <div className="px-2.5 py-2 rounded-[var(--radius-sm)] bg-[var(--color-bear-soft)] border border-[var(--color-bear)]/40 text-[11.5px] text-[var(--color-bear)] font-medium">
+              {errorMsg}
+            </div>
+          )}
         </div>
 
         <div className="px-4 py-3 border-t border-[var(--border-subtle)] bg-[var(--bg-elevated)]/50 flex items-center justify-end gap-2">

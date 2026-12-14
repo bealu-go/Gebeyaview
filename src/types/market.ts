@@ -562,6 +562,11 @@ export interface PositionDrawing extends DrawingStyleProps {
   endTime: number;
   tpPrice: number;
   slPrice: number;
+  accountSize?: number;
+  riskPct?: number;
+  qty?: number;
+  compactMode?: boolean;
+  alwaysShowStats?: boolean;
 }
 
 export type ChartDrawing =
@@ -671,10 +676,15 @@ export interface SavedLayout {
   id: string;
   name: string;
   splitMode: SplitLayoutMode;
+  splitSymbols?: string[];
   activeSymbol: string;
   timeframe: Timeframe;
   chartType: ChartType;
   indicators: IndicatorSettings;
+  indicatorColors?: IndicatorColorSettings;
+  chartSettings?: ChartSettings;
+  compareSymbols?: CompareOverlayItem[];
+  asianSessionSettings?: AsianSessionSettings;
   updatedAt: number;
 }
 
@@ -725,6 +735,7 @@ export interface PendingOrder {
   orderType: 'limit' | 'stop' | 'stop_limit';
   limitPrice: number;
   stopPrice?: number;
+  stopTriggered?: boolean;
   size: number;
   tpPrice?: number;
   slPrice?: number;

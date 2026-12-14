@@ -4,6 +4,7 @@ import {
   ArrowUp,
   ChevronDown,
   Lock,
+  PlusCircle,
   RotateCcw,
   Trash2,
   Unlock,
@@ -81,6 +82,9 @@ export const DrawingObjectModal: React.FC<DrawingObjectModalProps> = ({
     deleteDrawingTemplate,
     drawingFoldersBySymbol,
     assignDrawingFolder,
+    placePendingOrder,
+    chartSettings,
+    paperBalance,
   } = useTerminalStore();
 
   const folders = drawingFoldersBySymbol[symbolId] ?? [];
@@ -473,9 +477,9 @@ export const DrawingObjectModal: React.FC<DrawingObjectModalProps> = ({
               )}
 
               <div className="pt-2">
-                <SectionHeading>Labels & Readouts</SectionHeading>
+                <SectionHeading>Labels &amp; Readouts</SectionHeading>
                 <PropRow label="Display on chart">
-                  <div className="flex items-center gap-4">
+                  <div className="flex items-center gap-4 flex-wrap">
                     <Checkbox
                       label="Prices / Levels"
                       checked={drawing.showPriceLabels !== false}
@@ -488,6 +492,70 @@ export const DrawingObjectModal: React.FC<DrawingObjectModalProps> = ({
                     />
                   </div>
                 </PropRow>
+
+                {isPosition && (
+                  <>
+                    <PropRow label="Stats display">
+                      <div className="flex items-center gap-4 flex-wrap">
+                        <Checkbox
+                          label="Compact stats"
+                          checked={Boolean(drawing.compactMode)}
+                          onChange={(compactMode) => patch({ compactMode })}
+                        />
+                        <Checkbox
+                          label="Always show TP/SL labels"
+                          checked={Boolean(drawing.alwaysShowStats)}
+                          onChange={(alwaysShowStats) => patch({ alwaysShowStats })}
+                        />
+                      </div>
+                    </PropRow>
+                    <SectionHeading>Account &amp; Position Sizing</SectionHeading>
+                    <div className="grid grid-cols-1 sm:grid-cols-3 gap-2 pt-1 pb-2">
+                      <label className="space-y-1">
+                        <span className="text-[11.5px] text-[var(--text-secondary)]">Account size ($)</span>
+                        <input
+                          type="number"
+                          min={1}
+                          step="any"
+                          value={drawing.accountSize ?? paperBalance ?? chartSettings.paperStartingBalance}
+                          onChange={(e) =>
+                            patch({ accountSize: Math.max(1, Number(e.target.value) || 0) })
+                          }
+                          className="w-full h-8 px-2.5 rounded-[var(--radius-sm)] bg-[var(--bg-input)] border border-[var(--border-default)] font-mono-num text-[12.5px] focus:outline-none focus:border-[var(--color-accent)]"
+                        />
+                      </label>
+                      <label className="space-y-1">
+                        <span className="text-[11.5px] text-[var(--text-secondary)]">Risk (%)</span>
+                        <input
+                          type="number"
+                          min={0.05}
+                          max={100}
+                          step="0.25"
+                          value={drawing.riskPct ?? chartSettings.defaultRiskPct ?? 1}
+                          onChange={(e) =>
+                            patch({ riskPct: Math.max(0.05, Math.min(100, Number(e.target.value) || 1)) })
+                          }
+                          className="w-full h-8 px-2.5 rounded-[var(--radius-sm)] bg-[var(--bg-input)] border border-[var(--border-default)] font-mono-num text-[12.5px] focus:outline-none focus:border-[var(--color-accent)]"
+                        />
+                      </label>
+                      <label className="space-y-1">
+                        <span className="text-[11.5px] text-[var(--text-secondary)]">Fixed Qty (optional)</span>
+                        <input
+                          type="number"
+                          min={0}
+                          step="any"
+                          placeholder="Auto"
+                          value={drawing.qty ?? ''}
+                          onChange={(e) => {
+                            const val = e.target.value === '' ? undefined : Math.max(0, Number(e.target.value) || 0);
+                            patch({ qty: val });
+                          }}
+                          className="w-full h-8 px-2.5 rounded-[var(--radius-sm)] bg-[var(--bg-input)] border border-[var(--border-default)] font-mono-num text-[12.5px] focus:outline-none focus:border-[var(--color-accent)]"
+                        />
+                      </label>
+                    </div>
+                  </>
+                )}
               </div>
             </>
           )}
@@ -820,82 +888,171 @@ export const DrawingObjectModal: React.FC<DrawingObjectModalProps> = ({
                 </div>
               )}
 
-              {'entry' in drawing && (
-                <div className="space-y-3">
-                  <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5">
-                    <label className="space-y-1">
-                      <span className="text-[12px] text-[var(--text-secondary)]">Entry price</span>
-                      <input
-                        type="number"
-                        step="any"
-                        value={drawing.entry.price}
-                        onChange={(e) =>
-                          patch({
-                            entry: { ...drawing.entry, price: Number(e.target.value) || 0 },
-                          })
-                        }
-                        className="w-full h-9 px-2.5 rounded-[var(--radius-sm)] bg-[var(--bg-input)] border border-[var(--border-default)] font-mono-num text-[13px] focus:outline-none focus:border-[var(--color-accent)]"
-                      />
-                    </label>
-                    <label className="space-y-1">
-                      <span className="text-[12px] text-[var(--color-bull)]">Profit level</span>
-                      <input
-                        type="number"
-                        step="any"
-                        value={drawing.tpPrice}
-                        onChange={(e) =>
-                          patch({ tpPrice: Number(e.target.value) || 0 })
-                        }
-                        className="w-full h-9 px-2.5 rounded-[var(--radius-sm)] bg-[var(--bg-input)] border border-[var(--border-default)] font-mono-num text-[13px] focus:outline-none focus:border-[var(--color-accent)]"
-                      />
-                    </label>
-                    <label className="space-y-1">
-                      <span className="text-[12px] text-[var(--color-bear)]">Stop level</span>
-                      <input
-                        type="number"
-                        step="any"
-                        value={drawing.slPrice}
-                        onChange={(e) =>
-                          patch({ slPrice: Number(e.target.value) || 0 })
-                        }
-                        className="w-full h-9 px-2.5 rounded-[var(--radius-sm)] bg-[var(--bg-input)] border border-[var(--border-default)] font-mono-num text-[13px] focus:outline-none focus:border-[var(--color-accent)]"
-                      />
-                    </label>
-                  </div>
+              {'entry' in drawing && (() => {
+                const isLongPos = drawing.type === 'long';
+                const riskUnit = Math.abs(drawing.entry.price - drawing.slPrice);
+                const rewardUnit = Math.abs(drawing.tpPrice - drawing.entry.price);
+                const rrVal = riskUnit > 0 ? rewardUnit / riskUnit : 0;
+                const acct = drawing.accountSize ?? paperBalance ?? chartSettings.paperStartingBalance ?? 10000;
+                const rPct = drawing.riskPct ?? chartSettings.defaultRiskPct ?? 1;
+                const riskUsd = acct * (rPct / 100);
+                const autoQty =
+                  drawing.qty && drawing.qty > 0
+                    ? drawing.qty
+                    : riskUnit > 0
+                    ? riskUsd / riskUnit
+                    : 1;
+                const applyRrPreset = (ratio: number) => {
+                  const baseRisk = Math.max(riskUnit, drawing.entry.price * 0.0025);
+                  patch({
+                    tpPrice: isLongPos
+                      ? drawing.entry.price + baseRisk * ratio
+                      : drawing.entry.price - baseRisk * ratio,
+                    slPrice: isLongPos
+                      ? drawing.entry.price - baseRisk
+                      : drawing.entry.price + baseRisk,
+                  });
+                };
 
-                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
-                    <label className="space-y-1">
-                      <span className="text-[12px] text-[var(--text-secondary)]">Entry time</span>
-                      <input
-                        type="datetime-local"
-                        value={epochToLocalInput(drawing.entry.time)}
-                        onChange={(e) =>
-                          patch({
-                            entry: {
-                              ...drawing.entry,
-                              time: localInputToEpoch(e.target.value, drawing.entry.time),
-                            },
-                          })
-                        }
-                        className="w-full h-9 px-2.5 rounded-[var(--radius-sm)] bg-[var(--bg-input)] border border-[var(--border-default)] font-mono-num text-[12.5px] focus:outline-none focus:border-[var(--color-accent)]"
-                      />
-                    </label>
-                    <label className="space-y-1">
-                      <span className="text-[12px] text-[var(--text-secondary)]">End time</span>
-                      <input
-                        type="datetime-local"
-                        value={epochToLocalInput(drawing.endTime)}
-                        onChange={(e) =>
-                          patch({
-                            endTime: localInputToEpoch(e.target.value, drawing.endTime),
-                          })
-                        }
-                        className="w-full h-9 px-2.5 rounded-[var(--radius-sm)] bg-[var(--bg-input)] border border-[var(--border-default)] font-mono-num text-[12.5px] focus:outline-none focus:border-[var(--color-accent)]"
-                      />
-                    </label>
+                return (
+                  <div className="space-y-3">
+                    <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5">
+                      <label className="space-y-1">
+                        <span className="text-[12px] text-[var(--text-secondary)]">Entry price</span>
+                        <input
+                          type="number"
+                          step="any"
+                          value={drawing.entry.price}
+                          onChange={(e) =>
+                            patch({
+                              entry: { ...drawing.entry, price: Number(e.target.value) || 0 },
+                            })
+                          }
+                          className="w-full h-9 px-2.5 rounded-[var(--radius-sm)] bg-[var(--bg-input)] border border-[var(--border-default)] font-mono-num text-[13px] focus:outline-none focus:border-[var(--color-accent)]"
+                        />
+                      </label>
+                      <label className="space-y-1">
+                        <span className="text-[12px] text-[var(--color-bull)]">Profit level</span>
+                        <input
+                          type="number"
+                          step="any"
+                          value={drawing.tpPrice}
+                          onChange={(e) => {
+                            const v = Number(e.target.value) || 0;
+                            patch({
+                              tpPrice: isLongPos
+                                ? Math.max(drawing.entry.price, v)
+                                : Math.min(drawing.entry.price, v),
+                            });
+                          }}
+                          className="w-full h-9 px-2.5 rounded-[var(--radius-sm)] bg-[var(--bg-input)] border border-[var(--border-default)] font-mono-num text-[13px] focus:outline-none focus:border-[var(--color-accent)]"
+                        />
+                      </label>
+                      <label className="space-y-1">
+                        <span className="text-[12px] text-[var(--color-bear)]">Stop level</span>
+                        <input
+                          type="number"
+                          step="any"
+                          value={drawing.slPrice}
+                          onChange={(e) => {
+                            const v = Number(e.target.value) || 0;
+                            patch({
+                              slPrice: isLongPos
+                                ? Math.min(drawing.entry.price, v)
+                                : Math.max(drawing.entry.price, v),
+                            });
+                          }}
+                          className="w-full h-9 px-2.5 rounded-[var(--radius-sm)] bg-[var(--bg-input)] border border-[var(--border-default)] font-mono-num text-[13px] focus:outline-none focus:border-[var(--color-accent)]"
+                        />
+                      </label>
+                    </div>
+
+                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+                      <label className="space-y-1">
+                        <span className="text-[12px] text-[var(--text-secondary)]">Entry time</span>
+                        <input
+                          type="datetime-local"
+                          value={epochToLocalInput(drawing.entry.time)}
+                          onChange={(e) =>
+                            patch({
+                              entry: {
+                                ...drawing.entry,
+                                time: localInputToEpoch(e.target.value, drawing.entry.time),
+                              },
+                            })
+                          }
+                          className="w-full h-9 px-2.5 rounded-[var(--radius-sm)] bg-[var(--bg-input)] border border-[var(--border-default)] font-mono-num text-[12.5px] focus:outline-none focus:border-[var(--color-accent)]"
+                        />
+                      </label>
+                      <label className="space-y-1">
+                        <span className="text-[12px] text-[var(--text-secondary)]">End time</span>
+                        <input
+                          type="datetime-local"
+                          value={epochToLocalInput(drawing.endTime)}
+                          onChange={(e) =>
+                            patch({
+                              endTime: localInputToEpoch(e.target.value, drawing.endTime),
+                            })
+                          }
+                          className="w-full h-9 px-2.5 rounded-[var(--radius-sm)] bg-[var(--bg-input)] border border-[var(--border-default)] font-mono-num text-[12.5px] focus:outline-none focus:border-[var(--color-accent)]"
+                        />
+                      </label>
+                    </div>
+
+                    <div className="p-2.5 rounded-[var(--radius-sm)] bg-[var(--bg-elevated)]/60 border border-[var(--border-subtle)] flex flex-wrap items-center justify-between gap-2 text-[12px]">
+                      <div className="flex items-center gap-3 font-mono-num">
+                        <span>
+                          R:R <strong className="text-[var(--text-primary)]">{rrVal.toFixed(2)}</strong>
+                        </span>
+                        <span className="text-[var(--text-muted)]">
+                          Qty <strong className="text-[var(--text-primary)]">{autoQty.toFixed(autoQty < 1 ? 4 : 2)}</strong>
+                        </span>
+                        <span className="text-[var(--color-bull)]">
+                          +${(rewardUnit * autoQty).toFixed(2)}
+                        </span>
+                        <span className="text-[var(--color-bear)]">
+                          -${(riskUnit * autoQty).toFixed(2)}
+                        </span>
+                      </div>
+                      <div className="flex items-center gap-1">
+                        {[1, 2, 3].map((r) => (
+                          <button
+                            key={r}
+                            type="button"
+                            onClick={() => applyRrPreset(r)}
+                            className="px-2 py-0.5 rounded bg-[var(--bg-input)] border border-[var(--border-default)] text-[11px] font-mono-num text-[var(--text-secondary)] hover:text-[var(--text-primary)] hover:border-[var(--color-accent)] cursor-pointer"
+                          >
+                            {r}:1
+                          </button>
+                        ))}
+                        <Button
+                          size="xs"
+                          variant="primary"
+                          className="ml-1"
+                          onClick={() => {
+                            placePendingOrder({
+                              id: `ord-${Date.now()}`,
+                              symbolId,
+                              side: drawing.type,
+                              orderType: 'limit',
+                              size: Number(autoQty.toFixed(autoQty < 1 ? 4 : 2)) || 1,
+                              limitPrice: drawing.entry.price,
+                              tpPrice: drawing.tpPrice,
+                              slPrice: drawing.slPrice,
+                              createdAt: Date.now(),
+                              status: 'working',
+                            });
+                            onClose();
+                          }}
+                        >
+                          <PlusCircle className="w-3 h-3" />
+                          <span>Create Order</span>
+                        </Button>
+                      </div>
+                    </div>
                   </div>
-                </div>
-              )}
+                );
+              })()}
 
               {'points' in drawing && (
                 <div className="space-y-2 max-h-60 overflow-y-auto pr-1">
